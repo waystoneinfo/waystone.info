@@ -228,6 +228,33 @@ for (const size of Object.keys(VIEWPORTS)) {
 }
 
 for (const [name, viewport] of Object.entries(VIEWPORTS)) {
+  test(name + ': signature diagram directly below the Details table even when native Flow is hidden', async () => {
+    const context = await browser.newContext(viewport);
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(7000);
+      await routeApi(page, fixture(TWO));
+      const url = BASE + '/tx/' + TWO + '?mode=details&showFlow=false';
+      await page.goto(url);
+      const panel = page.locator('#waystone');
+      await panel.waitFor();
+      assert.equal(await panel.locator('svg.branches').count(), 2);
+      assert.equal(await panel.locator('.tree span').count(), 6);
+      assert.equal(await page.locator('tx-bowtie-graph').count(), 0);
+      assert.ok(await panel.evaluate(el => el.previousElementSibling.innerText.includes('Transaction hex')));
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const visible = () => page.waitForFunction(() => {
+        const r = document.querySelector('#waystone .tree')?.getBoundingClientRect();
+        return r && r.top >= 55 && r.bottom <= innerHeight;
+      });
+      await page.locator('app-waystone-overview a[href$="#waystone"]').click();
+      await visible();
+      assert.equal(new URL(page.url()).hash, '#waystone');
+      await page.reload();
+      await visible();
+    } finally { await context.close(); }
+  });
+
   test(name + ': amounts, proof and a first receipt', async () => {
     const context = await browser.newContext(viewport);
     try {
@@ -248,7 +275,10 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       const card = page.locator('app-waystone-overview section').first();
       await page.goto(BASE + '/tx/' + ONE);
       await card.waitFor();
-      assert.match(await card.innerText(), /SHRINCS/);
+      const ribbons = card.locator('svg.ribbons');
+      assert.equal(await ribbons.locator('path').count(), 3);
+      assert.ok(await ribbons.evaluate(el => el.getBoundingClientRect().height >= 140));
+      assert.match(await page.locator('#waystone').innerText(), /SHRINCS/);
       assert.match(await card.innerText(), /1\D?670 sats/);
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await page.goto(BASE + '/address/' + address);
