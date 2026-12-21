@@ -1144,10 +1144,10 @@ index 0000000..9e9e8ff
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..0d409e5
+index 0000000..a259a30
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +:host { display: block; min-width: 0; }
 +#waystone { scroll-margin-top: 125px; }
 +.amounts { gap: .5rem; padding-top: .5rem; }
@@ -1157,6 +1157,7 @@ index 0000000..0d409e5
 +summary { cursor: pointer; color: var(--link-color); }
 +.progress { height: .4rem; }
 +.table td { white-space: normal; overflow-wrap: anywhere; }
++.proof td:first-child { min-width: 7em; overflow-wrap: normal; }
 +@media (max-width: 575px) {
 +  :host { max-width: calc(100vw - 30px); }
 +  .table td { padding: .5rem .25rem; }
