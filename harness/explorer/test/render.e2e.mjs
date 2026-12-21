@@ -5,6 +5,7 @@
 // ANYONECANPAY, a coinbase input). It checks the signature column and the
 // signature icons inline in the witness rows of the details view. Nothing leaves this machine.
 import test from 'node:test';
+import { NAV_JS } from '../../site/lib/pages.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
@@ -33,6 +34,11 @@ const TYPES = {
 };
 const server = http.createServer((req, res) => {
   const path = normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^(\.\.[/\\])+/, '');
+  // The public host serves the navigation script alongside the Angular dist.
+  if (path === '/site-assets/nav.js') {
+    res.writeHead(200, { 'content-type': TYPES['.js'] });
+    return res.end(NAV_JS);
+  }
   let file = join(DIST, path);
   if (path.startsWith('/api/') || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
@@ -233,6 +239,8 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(7000);
+      const errors = [];
+      page.on('pageerror', err => errors.push(err.message));
       await routeApi(page, fixture(TWO));
       const url = BASE + '/tx/' + TWO + '?mode=details&showFlow=false';
       await page.goto(url);
@@ -252,6 +260,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       assert.equal(new URL(page.url()).hash, '#waystone');
       await page.reload();
       await visible();
+      assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
 
@@ -278,6 +287,15 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       const ribbons = card.locator('svg.ribbons');
       assert.equal(await ribbons.locator('path').count(), 3);
       assert.ok(await ribbons.evaluate(el => el.getBoundingClientRect().height >= 140));
+      const aligned = await ribbons.evaluate(svg => {
+        const box = svg.getBoundingClientRect();
+        const targets = [...svg.closest('figure').querySelectorAll('.targets > div')];
+        return targets.every((target, i) => {
+          const rect = target.getBoundingClientRect();
+          return Math.abs(rect.y + rect.height / 2 - (box.y + (i + .5) * box.height / targets.length)) < 1;
+        });
+      });
+      assert.ok(aligned, 'ribbons align with the amounts');
       assert.match(await page.locator('#waystone').innerText(), /SHRINCS/);
       assert.match(await card.innerText(), /1\D?670 sats/);
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));

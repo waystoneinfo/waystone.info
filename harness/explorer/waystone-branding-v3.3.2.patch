@@ -667,10 +667,10 @@ index 0000000..99ab4c2
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.html b/frontend/src/app/shared/waystone/overview.component.html
 new file mode 100644
-index 0000000..0eb906f
+index 0000000..cd13533
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.html
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,205 @@
 +@if (transfer; as f) {
 +  <section class="ws" aria-label="Waystone transaction">
 +    <header>
@@ -693,11 +693,13 @@ index 0000000..0eb906f
 +          <span>{{ f.coinbase ? 'Block reward' : f.fee == null ? 'Known outputs' : (f.inputs.length === 1 ? '1 input' : f.inputs.length + ' inputs') }}</span>
 +          <strong>{{ (f.fee == null ? f.total : f.amount) | number }} sats</strong>
 +        </div>
-+        <svg class="ribbons" [attr.viewBox]="'0 0 400 ' + f.bands.length * 60" preserveAspectRatio="none" aria-hidden="true">
-+          @for (band of f.bands; track band.kind) {
-+            <path [attr.class]="band.kind" [attr.d]="band.path" vector-effect="non-scaling-stroke"></path>
-+          }
-+        </svg>
++        <div class="ribbon-space">
++          <svg class="ribbons" [attr.viewBox]="'0 0 400 ' + f.bands.length * 60" preserveAspectRatio="none" aria-hidden="true">
++            @for (band of f.bands; track band.kind) {
++              <path [attr.class]="band.kind" [attr.d]="band.path" vector-effect="non-scaling-stroke"></path>
++            }
++          </svg>
++        </div>
 +        <div class="targets">
 +          @for (band of f.bands; track band.kind) {
 +            <div [class]="band.kind"><span>{{ band.label }}</span><strong>{{ band.value | number }} sats</strong></div>
@@ -847,7 +849,7 @@ index 0000000..0eb906f
 +    @if (proof.type === 'triple') {
 +      <svg class="branches" viewBox="0 0 300 32" preserveAspectRatio="none" aria-hidden="true">
 +        <path d="M150 0 V32 M50 32 V23 Q50 15 58 15 H242 Q250 15 250 23 V32"/>
-+        <circle cx="150" cy="15" r="3"/>
++        <path d="M150 15 h0.01" stroke-linecap="round" style="stroke-width: 6px"/>
 +      </svg>
 +      <div class="tree">
 +        <span>secp256k1<small>64 bytes</small></span>
@@ -876,10 +878,10 @@ index 0000000..0eb906f
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..1f420f3
+index 0000000..e3521f0
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,117 @@
 +:host { display: block; min-width: 0; max-width: 100%; }
 +.ws {
 +  --mint: #60dcc4;
@@ -927,7 +929,10 @@ index 0000000..1f420f3
 +.targets > div::before {
 +  position: absolute; content: ''; left: 0; top: calc(50% - 20px); height: 40px; width: 4px; background: currentColor;
 +}
-+.ribbons { width: 100%; height: 100%; min-height: 0; align-self: stretch; }
++// Size the drawing from the equal-height label rows, independent of the SVG's aspect ratio.
++.targets { display: grid; grid-auto-rows: 1fr; }
++.ribbon-space { position: relative; align-self: stretch; }
++.ribbons { position: absolute; inset: 0; width: 100%; height: 100%; }
 +.ribbons path { fill: currentColor; fill-opacity: .65; stroke: currentColor; stroke-width: .8; }
 +.out { color: var(--mint); }
 +.back { color: var(--sky); }
@@ -970,7 +975,6 @@ index 0000000..1f420f3
 +.branches, .tree { width: 100%; max-width: 790px; margin: 0 auto; }
 +.branches { display: block; height: 32px; fill: none; stroke: var(--mint); stroke-width: 1.5; }
 +.branches path { vector-effect: non-scaling-stroke; }
-+.branches circle { fill: var(--mint); }
 +.tree { gap: 10px; }
 +.tree span {
 +  flex: 1; text-align: center; font-weight: 600;
