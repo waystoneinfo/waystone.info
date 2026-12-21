@@ -563,6 +563,43 @@ index 94e28ea..b5831d6 100644
    <ng-template [ngIf]="(isLoadingTx && !error) || loadingCachedTx">
      <br>
      <ng-container *ngIf="flowEnabled">
+diff --git a/frontend/src/app/components/transaction/transaction.component.ts b/frontend/src/app/components/transaction/transaction.component.ts
+index 14452eb..40316c2 100644
+--- a/frontend/src/app/components/transaction/transaction.component.ts
++++ b/frontend/src/app/components/transaction/transaction.component.ts
+@@ -1,6 +1,6 @@
+ import { Component, OnInit, AfterViewInit, OnDestroy, HostListener, ViewChild, ElementRef, Inject, ChangeDetectorRef } from '@angular/core';
+ import { ElectrsApiService } from '@app/services/electrs-api.service';
+-import { ActivatedRoute, ParamMap, Router } from '@angular/router';
++import { ActivatedRoute, ParamMap, Router, Scroll } from '@angular/router';
+ import { TransactionsListComponent } from '@components/transactions-list/transactions-list.component';
+ import {
+   switchMap,
+@@ -267,6 +267,15 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
+     this.urlFragmentSubscription = this.route.fragment.subscribe((fragment) => {
+       this.updateFragmentParams(fragment);
+     });
++    // The router restores the top even on repeated visits to the same URL.
++    // Reuse the existing fragment handler after restoration and preserve Back/Forward positions.
++    this.urlFragmentSubscription.add(this.router.events.subscribe(event => {
++      if (event instanceof Scroll && !event.position && event.anchor === 'waystone') {
++        requestAnimationFrame(() => {
++          if (this.route.snapshot.fragment === 'waystone') { this.applyFragment(); }
++        });
++      }
++    }));
+ 
+     this.blocksSubscription = this.stateService.blocks$.subscribe((blocks) => {
+       this.latestBlock = blocks[0];
+@@ -1151,7 +1160,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
+     if (anchor?.length) {
+       const anchorElement = document.getElementById(anchor[0]);
+       if (anchorElement) {
+-        anchorElement.scrollIntoView({ behavior: 'smooth' });
++        anchorElement.scrollIntoView({ behavior: anchor[0] === 'waystone' ? 'instant' : 'smooth' });
+       }
+     }
+   }
 diff --git a/frontend/src/app/components/transactions-list/transactions-list.component.html b/frontend/src/app/components/transactions-list/transactions-list.component.html
 index 56ba6c2..34dfb2e 100644
 --- a/frontend/src/app/components/transactions-list/transactions-list.component.html
@@ -1107,10 +1144,10 @@ index 0000000..9e9e8ff
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..b058c7e
+index 0000000..0d409e5
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,15 @@
 +:host { display: block; min-width: 0; }
 +#waystone { scroll-margin-top: 125px; }
 +.amounts { gap: .5rem; padding-top: .5rem; }
@@ -1119,10 +1156,16 @@ index 0000000..b058c7e
 +.hash { font-family: monospace; overflow-wrap: anywhere; }
 +summary { cursor: pointer; color: var(--link-color); }
 +.progress { height: .4rem; }
-+td { overflow-wrap: anywhere; }
++.table td { white-space: normal; overflow-wrap: anywhere; }
++@media (max-width: 575px) {
++  :host { max-width: calc(100vw - 30px); }
++  .table td { padding: .5rem .25rem; }
++  .move td:first-child, .unspent td:first-child { width: 45%; }
++  .move td:last-child small app-amount { display: block; }
++}
 diff --git a/frontend/src/app/shared/waystone/overview.component.ts b/frontend/src/app/shared/waystone/overview.component.ts
 new file mode 100644
-index 0000000..cbcb1b3
+index 0000000..fe34030
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.ts
 @@ -0,0 +1,33 @@
@@ -1157,7 +1200,7 @@ index 0000000..cbcb1b3
 +    this.history = this.address && this.transactions ? walletHistory(this.address, this.transactions, this.coins) : null;
 +  }
 +
-+  short(value: string): string { return value.slice(0, 10) + '…' + value.slice(-7); }
++  short(value: string): string { return value.slice(0, 8) + '…' + value.slice(-4); }
 +}
 diff --git a/frontend/src/app/shared/waystone/search.ts b/frontend/src/app/shared/waystone/search.ts
 new file mode 100644

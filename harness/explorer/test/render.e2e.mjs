@@ -258,6 +258,9 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       assert.equal(new URL(page.url()).hash, '#waystone');
       await page.reload();
       await visible();
+      // Same URL navigation also triggers Angular's scroll restoration.
+      await page.locator('a[href$="#waystone"]').click();
+      await visible();
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
@@ -329,6 +332,35 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
     } finally { await context.close(); }
   });
 }
+
+test('small screens keep address changes, fees and expanded script hashes within the content area', async () => {
+  const context = await browser.newContext({ ...VIEWPORTS.mobile, viewport: { width: 360, height: 800 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const one = fixture(ONE);
+    const grant = fixture(GRANT);
+    const address = grant.vout[0].scriptpubkey_address;
+    const path = '/api/address/' + address;
+    await routeApi(page, one);
+    const zero = { funded_txo_count: 0, funded_txo_sum: 0, spent_txo_count: 0, spent_txo_sum: 0, tx_count: 0 };
+    await page.route('**' + path + '**', route => {
+      const url = new URL(route.request().url()).pathname;
+      if (url === path) return route.fulfill({ json: { address, mempool_stats: zero,
+        chain_stats: { funded_txo_count: 2, funded_txo_sum: 14330, spent_txo_count: 1, spent_txo_sum: 10000, tx_count: 2 } } });
+      if (url.endsWith('/utxo')) return route.fulfill({ json: [{ txid: ONE, vout: 1, value: 4330, status: one.status }] });
+      return route.fulfill({ json: [one, grant] });
+    });
+    await page.goto(BASE + '/address/' + address);
+    const overview = page.locator('app-waystone-overview');
+    await overview.locator('.proof summary').click();
+    await overview.locator('.hash').first().waitFor();
+    assert.equal(await overview.locator('.move').count(), 2);
+    assert.equal(await overview.locator('.move small app-amount').count(), 1);
+    assert.ok(await overview.evaluate(el => [...el.querySelectorAll('table,td,app-amount')].every(item =>
+      item.getBoundingClientRect().right <= Math.min(innerWidth, el.getBoundingClientRect().right) + 1)));
+  } finally { await context.close(); }
+});
 
 test('search sends a zero-prefixed transaction and nonzero block to the correct routes', async () => {
   const id = '00a7654215f5eea23f34e52798e6f45b99861f8ac929661b22f997016dc87a4b';

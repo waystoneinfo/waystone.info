@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { DOCS_ADDRESS, examples } from '../lib/examples.mjs';
 import { BRANDED, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
@@ -112,15 +114,19 @@ test('brandExplorerIndex: own title and descriptions, no upstream meta or icons,
   <link rel="apple-touch-icon" sizes="180x180" href="/resources/favicons/apple-touch-icon.png">
   <link rel="shortcut icon" href="/resources/favicons/favicon.ico">
   <link id="canonical" rel="canonical" href="https://mempool.space">
+  <script src="/resources/customize.js"></script>
   <meta name="msapplication-config" content="/resources/favicons/browserconfig.xml">
 </head><body><app-root></app-root></body></html>`;
   const branded = brandExplorerIndex(upstream, 'http://127.0.0.1:4080/');
   assert.equal(brandExplorerIndex(upstream, 'http://127.0.0.1:4080'), branded);
   assert.match(branded, /<title>waystone\.info - Public test network explorer<\/title>/);
   assert.ok(!/mempool\.space|@mempool|favicons|og:image:|Mempool Open Source Project®/.test(branded), branded);
+  const config = readFileSync(new URL('../../explorer/waystone-customize.json', import.meta.url));
+  const revision = createHash('sha256').update(config).digest('hex').slice(0, 12);
+  assert.ok(branded.includes(`src="/resources/customize.js?v=${revision}"`));
   assert.deepEqual(
     [...branded.matchAll(/<meta property="og:image" content="([^"]*)">/g)].map((m) => m[1]),
-    ['http://127.0.0.1:4080/resources/waystone-logo.svg'],
+    ['http://127.0.0.1:4080' + JSON.parse(config).branding.header_img],
   );
   assert.match(branded, /<meta name="description" content="Waystone public test network/);
   assert.match(branded, /<meta name="twitter:title" content="waystone\.info">/);
