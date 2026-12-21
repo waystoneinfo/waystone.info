@@ -387,7 +387,7 @@ index 3b2f9bf..72df61d 100644
      });
  
 diff --git a/frontend/src/app/components/tracker/tracker.component.html b/frontend/src/app/components/tracker/tracker.component.html
-index 689bf84..88c63d0 100644
+index 689bf84..0646377 100644
 --- a/frontend/src/app/components/tracker/tracker.component.html
 +++ b/frontend/src/app/components/tracker/tracker.component.html
 @@ -19,6 +19,7 @@
@@ -402,13 +402,13 @@ index 689bf84..88c63d0 100644
          </div>
        </div>
      </div>
-+    @if (network === 'regtest' && tx && !error && !isLoading) {
++    @if (network === 'regtest' && tx && !error && !isLoadingTx) {
 +      <div class="panel px-3 pb-2" #flowPanel>
 +        <app-waystone-overview #waystone [tx]="tx"></app-waystone-overview>
-+        <div class="field px-0">
++        <div class="d-flex flex-wrap align-items-center justify-content-between py-2">
 +          <a [routerLink]="['/tx', txId]" [queryParams]="{mode:'details',showFlow:true}" fragment="flow">Flow</a>
 +          @if (waystone.transfer?.hasRule) {
-+            <a [routerLink]="['/tx', txId]" [queryParams]="{mode:'details'}" fragment="waystone">P2MR</a>
++            <a [routerLink]="['/tx', txId]" [queryParams]="{mode:'details'}" fragment="waystone" class="mx-2">P2MR</a>
 +          }
 +          <a target="_blank" rel="noopener" [href]="('/api/tx/' + tx.txid + '/hex') | relativeUrl" i18n="transaction.hex">Transaction hex</a>
 +        </div>
@@ -421,7 +421,7 @@ index 689bf84..88c63d0 100644
          <app-clockchain [height]="blockchainHeight" [width]="blockchainWidth" mode="none"></app-clockchain>
        </div>
 diff --git a/frontend/src/app/components/transaction/transaction.component.html b/frontend/src/app/components/transaction/transaction.component.html
-index 94e28ea..782b0a0 100644
+index 94e28ea..b5831d6 100644
 --- a/frontend/src/app/components/transaction/transaction.component.html
 +++ b/frontend/src/app/components/transaction/transaction.component.html
 @@ -46,6 +46,10 @@
@@ -520,7 +520,7 @@ index 94e28ea..782b0a0 100644
 +
 +      <button type="button" class="btn btn-outline-info flow-toggle btn-sm float-right" (click)="toggleGraph()" i18n="hide-diagram">Hide diagram</button>
 +      @if (waystone.transfer?.hasRule) {
-+        <a class="btn btn-outline-info btn-sm float-right mr-2" [routerLink]="[]" queryParamsHandling="preserve" fragment="waystone">{{ waystone.transfer.p2mrInputs.length ? 'P2MR tree' : 'P2MR' }}</a>
++        <a class="btn btn-outline-info btn-sm flow-toggle float-right" [routerLink]="[]" queryParamsHandling="preserve" fragment="waystone">{{ waystone.transfer.p2mrInputs.length ? 'P2MR tree' : 'P2MR' }}</a>
 +      }
 +
 +      <div class="clearfix"></div>
@@ -1107,13 +1107,14 @@ index 0000000..9e9e8ff
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..0a39c15
+index 0000000..b058c7e
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +:host { display: block; min-width: 0; }
 +#waystone { scroll-margin-top: 125px; }
-+.amounts { gap: .25rem 1rem; }
++.amounts { gap: .5rem; padding-top: .5rem; }
++@media (max-width: 575px) { .amounts > div { flex: 1 1 45%; } }
 +.amounts app-amount { display: block; }
 +.hash { font-family: monospace; overflow-wrap: anywhere; }
 +summary { cursor: pointer; color: var(--link-color); }

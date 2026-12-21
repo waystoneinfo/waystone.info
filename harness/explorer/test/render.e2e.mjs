@@ -305,6 +305,20 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       for (const path of ['/docs/', '/network/', '/node/', '/status']) {
         assert.ok(await page.locator(`.link-tree a[href="${path}"]`).count());
       }
+      if (name === 'mobile') {
+        await page.goto(BASE + '/tx/' + ONE + '?mode=tracker');
+        const actions = page.locator('app-tracker a[href$="/hex"]');
+        await actions.waitFor();
+        assert.equal(await actions.getAttribute('href'), hexPath);
+        const row = actions.locator('..');
+        const boxes = await row.locator('a').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()));
+        assert.equal(boxes.length, 3);
+        assert.ok(boxes.slice(1).every((box, i) => box.left > boxes[i].right + 4));
+        const [raw] = await Promise.all([context.waitForEvent('page'), actions.click()]);
+        await raw.waitForLoadState('domcontentloaded');
+        assert.equal(await raw.locator('body').innerText(), hex);
+        await raw.close();
+      }
       await page.goto(BASE + '/address/' + address);
       const card = page.locator('app-waystone-overview');
       await card.locator('.move').first().waitFor();
