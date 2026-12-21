@@ -42,7 +42,7 @@ index e11d7cf..affc827 100644
                : this.electrsApiService.getAddressUtxos$(address.address)) : of(null)).pipe(
                  catchError(() => {
 diff --git a/frontend/src/app/components/search-form/search-form.component.html b/frontend/src/app/components/search-form/search-form.component.html
-index 73e9d05..ce8bb7e 100644
+index 73e9d05..1f74fe4 100644
 --- a/frontend/src/app/components/search-form/search-form.component.html
 +++ b/frontend/src/app/components/search-form/search-form.component.html
 @@ -1,11 +1,21 @@
@@ -51,7 +51,7 @@ index 73e9d05..ce8bb7e 100644
      <div class="search-box-container mr-2">
 -      <input #searchInput (focus)="focus$.next($any($event).target.value)" (click)="click$.next($any($event).target.value)" formControlName="searchText" type="text" class="form-control" i18n-placeholder="search-form.searchbar-placeholder" placeholder="Explore the full Bitcoin ecosystem">
 -      <app-search-results #searchResults [hidden]="dropdownHidden" [results]="typeAhead$ | async" (selectedResult)="selectedResult($event)"></app-search-results>
-+      <input #searchInput (focus)="focus$.next($any($event).target.value)" (click)="click$.next($any($event).target.value)" formControlName="searchText" type="text" class="form-control" [placeholder]="waystone ? 'Address, transaction or block' : 'Explore the full Bitcoin ecosystem'" aria-label="Search" autocomplete="off" spellcheck="false" autocapitalize="off" >
++      <input #searchInput (focus)="focus$.next($any($event).target.value)" (click)="click$.next($any($event).target.value)" formControlName="searchText" type="text" class="form-control" [placeholder]="waystone ? 'Address, transaction or block' : searchPlaceholder" aria-label="Search" autocomplete="off" spellcheck="false" autocapitalize="off">
 +      <app-search-results *ngIf="!waystone" #searchResults [hidden]="dropdownHidden" [results]="typeAhead$ | async" (selectedResult)="selectedResult($event)"></app-search-results>
 +      @if (waystone && !dropdownHidden && (lookup.notice || lookup.options.length)) {
 +        <div class="dropdown-menu show waystone-options" aria-live="polite">
@@ -98,7 +98,7 @@ index b847543..636cf52 100644
 +  button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 +}
 diff --git a/frontend/src/app/components/search-form/search-form.component.ts b/frontend/src/app/components/search-form/search-form.component.ts
-index 5f2896b..fce584e 100644
+index 5f2896b..6e21a6f 100644
 --- a/frontend/src/app/components/search-form/search-form.component.ts
 +++ b/frontend/src/app/components/search-form/search-form.component.ts
 @@ -1,9 +1,11 @@
@@ -115,7 +115,7 @@ index 5f2896b..fce584e 100644
  import { debounceTime, distinctUntilChanged, switchMap, catchError, map, startWith,  tap } from 'rxjs/operators';
  import { ElectrsApiService } from '@app/services/electrs-api.service';
  import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
-@@ -19,6 +21,63 @@ import { Network, findOtherNetworks, getRegex, getTargetUrl, needBaseModuleChang
+@@ -19,6 +21,65 @@ import { Network, findOtherNetworks, getRegex, getTargetUrl, needBaseModuleChang
    changeDetection: ChangeDetectionStrategy.OnPush,
  })
  export class SearchFormComponent implements OnInit {
@@ -125,6 +125,8 @@ index 5f2896b..fce584e 100644
 +  lookup: Lookup = { options: [] };
 +  selection = -1;
 +  private submitted = false;
++
++  searchPlaceholder = $localize`:@@search-form.searchbar-placeholder:Explore the full Bitcoin ecosystem`;
 +
 +  private watchWaystone(): void {
 +    const control = this.searchForm.get('searchText');
@@ -179,7 +181,15 @@ index 5f2896b..fce584e 100644
    @Input() hamburgerOpen = false;
    env: Env;
    network = '';
-@@ -103,6 +162,12 @@ export class SearchFormComponent implements OnInit {
+@@ -36,6 +97,7 @@ export class SearchFormComponent implements OnInit {
+       this.dropdownHidden = false;
+     } else {
+       this.dropdownHidden = true;
++      if (this.waystone) { this.submitted = this.isSearching = false; }
+     }
+   }
+ 
+@@ -103,6 +165,12 @@ export class SearchFormComponent implements OnInit {
          });
      }
  
@@ -192,7 +202,7 @@ index 5f2896b..fce584e 100644
      const searchText$ = this.searchForm.get('searchText').valueChanges
      .pipe(
        map((text) => {
-@@ -231,7 +296,20 @@ export class SearchFormComponent implements OnInit {
+@@ -231,7 +299,20 @@ export class SearchFormComponent implements OnInit {
    }
  
    handleKeyDown($event): void {
@@ -214,7 +224,7 @@ index 5f2896b..fce584e 100644
    }
  
    itemSelected(): void {
-@@ -262,6 +340,7 @@ export class SearchFormComponent implements OnInit {
+@@ -262,6 +343,7 @@ export class SearchFormComponent implements OnInit {
    }
  
    search(result?: string): void {
@@ -531,10 +541,10 @@ index 650881c..17f2384 100644
      const firstChild = acc < branch ? acc : branch;
 diff --git a/frontend/src/app/shared/waystone/model.ts b/frontend/src/app/shared/waystone/model.ts
 new file mode 100644
-index 0000000..bc499b4
+index 0000000..9702971
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/model.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,88 @@
 +import type { Transaction, Vin, Vout, Utxo } from '@interfaces/electrs.interface';
 +import { computeLeafHash, computeMerkleRoot, parseWaystoneV2Input, waystoneAddress, waystoneScript } from '../transaction.utils';
 +
@@ -582,7 +592,9 @@ index 0000000..bc499b4
 +  const amount = inputs.length && inputs.every(v => v.value != null)
 +    ? inputs.reduce((sum, v) => sum + v.value, 0) : null;
 +  const fee = amount == null || amount < total ? null : amount - total;
-+  return { inputs, outputs, total, amount, fee, coinbase };
++  const returned = outputs.reduce((sum, v) => sum + (v.returning ? v.value : 0), 0);
++  const hasRule = inputs.some(i => i.type === 'P2MR') || outputs.some(o => o.type === 'P2MR');
++  return { inputs, outputs, total, amount, fee, coinbase, returned, hasRule };
 +}
 +
 +export function walletHistory(address: string, transactions: Transaction[], coins: Utxo[] | null) {
@@ -590,7 +602,9 @@ index 0000000..bc499b4
 +  const target = script?.startsWith('5220') ? script : null;
 +  const matches = (out: Vout) => !!out && (script ? out.scriptpubkey === script : out.scriptpubkey_address === address);
 +  const proofs = new Map<string, Evidence>();
-+  const moves = [];
++  const moves: {
++    id: string; height?: number; pending: boolean; delta: number | null; fee: number | null;
++  }[] = [];
 +  let incomplete = false;
 +  let largest = 1;
 +  const seen = new Set<string>();
@@ -613,7 +627,7 @@ index 0000000..bc499b4
 +    const fee = own.length && own.length === tx.vin.length && Number.isSafeInteger(tx.fee) && tx.fee >= 0 ? tx.fee : null;
 +    const delta = missing ? null : incoming - spent;
 +    if (delta != null) { largest = Math.max(largest, Math.abs(delta)); }
-+    moves.push({ id: tx.txid, height: tx.status?.block_height, pending: !tx.status?.confirmed, delta, fee, incoming, spent });
++    moves.push({ id: tx.txid, height: tx.status?.block_height, pending: !tx.status?.confirmed, delta, fee });
 +  }
 +  const list = coins || [];
 +  const unspent = list.reduce((total, coin) => total + coin.value, 0);
@@ -621,10 +635,10 @@ index 0000000..bc499b4
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.html b/frontend/src/app/shared/waystone/overview.component.html
 new file mode 100644
-index 0000000..3b6818c
+index 0000000..f99f8a9
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.html
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,166 @@
 +@if (transfer; as f) {
 +  <section class="ws" aria-label="Waystone transaction">
 +    <header>
@@ -661,10 +675,10 @@ index 0000000..3b6818c
 +      <div>
 +        <h3>Outputs · {{ f.outputs.length }}</h3>
 +        @for (item of f.outputs | slice:0:(expanded ? f.outputs.length : 4); track $index) {
-+          <div class="line">
++          <div class="line result" [class.return]="item.returning">
 +            <div>
 +              <ng-container *ngTemplateOutlet="destination; context: { $implicit: item }"></ng-container>
-+              @if (item.returning) { <span class="meta">↩ Same input script</span> }
++              @if (item.returning) { <span class="meta">↩ Back to an input address</span> }
 +            </div>
 +            <strong>{{ item.value | number }} sats</strong>
 +          </div>
@@ -674,6 +688,21 @@ index 0000000..3b6818c
 +        }
 +      </div>
 +    </div>
++    @if (f.amount && f.fee != null && f.outputs.length <= 64) {
++      <div class="outputs split" aria-hidden="true">
++        @for (out of f.outputs; track $index) {
++          @if (out.value) {
++            <span [style.flex-grow]="out.value" [class.returned]="out.returning"></span>
++          }
++        }
++        @if (f.fee) { <span class="cost" [style.flex-grow]="f.fee"></span> }
++      </div>
++      <div class="legend">
++        @if (f.total > f.returned) { <span><i></i>Other outputs · {{ f.total - f.returned | number }} sats</span> }
++        @if (f.returned) { <span><i class="returned"></i>Returned · {{ f.returned | number }} sats</span> }
++        <span><i class="cost"></i>Fee · {{ f.fee | number }} sats</span>
++      </div>
++    }
 +    @if (f.inputs.length > 4 || f.outputs.length > 4) {
 +      <button type="button" [attr.aria-expanded]="expanded" (click)="expanded = !expanded">{{ expanded ? 'Show fewer' : 'Show all inputs and outputs' }}</button>
 +    }
@@ -685,8 +714,8 @@ index 0000000..3b6818c
 +        <p>Input {{ $index + 1 }} · The explorer cannot identify this P2MR spending rule.</p>
 +      }
 +    }
-+    @if (f.outputs.length && !f.coinbase) {
-+      <p>Output amounts exclude fees. A Bitcoin policy warning does not determine acceptance on Waystone.</p>
++    @if (f.hasRule) {
++      <p>Bitcoin relay policy warnings refer to Bitcoin. Waystone has its own rules.</p>
 +    }
 +  </section>
 +}
@@ -708,7 +737,7 @@ index 0000000..3b6818c
 +      <div><small>Pending change</small><strong>{{ pending > 0 ? '+' : '' }}{{ pending | number }} sats</strong></div>
 +      <div><small>Unspent outputs</small><strong>{{ coinCount | number }}</strong></div>
 +    </div>
-+    @if (coins?.length) {
++    @if (coins?.length && coins.length <= 500) {
 +      <div class="outputs" aria-label="Unspent outputs by value">
 +        @for (coin of coins; track coin.txid + ':' + coin.vout) {
 +          <a [routerLink]="['/tx', coin.txid]" [fragment]="'vout=' + coin.vout" [class.waiting]="!coin.status?.confirmed"
@@ -726,14 +755,14 @@ index 0000000..3b6818c
 +      @for (proof of h.proofs; track proof.leaf) {
 +        <ng-container *ngTemplateOutlet="rule; context: { $implicit: proof }"></ng-container>
 +      } @empty {
-+        <p class="note">This address commits to a spending rule. The loaded transactions have not revealed a recognized rule.</p>
++        <p class="note">P2MR keeps the spending rule private until coins are spent. No recognized rule appears in this history.</p>
 +      }
 +    }
 +    @if (h.moves.length) {
 +      <h3>Balance changes · newest first</h3>
 +      @for (move of h.moves | slice:0:(expanded ? h.moves.length : 6); track move.id) {
 +        <a class="move" [routerLink]="['/tx', move.id]" [title]="move.id">
-+          <div><b>{{ move.pending ? 'Pending' : '#' + move.height }}</b><span class="meta">{{ short(move.id) }} ↗</span></div>
++          <div><b>{{ move.delta == null ? 'Unknown' : move.delta > 0 ? 'Received' : move.delta < 0 ? 'Spent' : 'No net change' }} · {{ move.pending ? 'Pending' : '#' + move.height }}</b><span class="meta">{{ short(move.id) }} ↗</span></div>
 +          <div class="track" aria-hidden="true"><div [class.out]="move.delta < 0" [style.width.%]="100 * (move.delta < 0 ? -move.delta : move.delta) / h.largest"></div></div>
 +          <div class="change">
 +            <strong>{{ move.delta == null ? 'Unknown' : (move.delta > 0 ? '+' : '') + (move.delta | number) + ' sats' }}</strong>
@@ -756,7 +785,7 @@ index 0000000..3b6818c
 +      <a [routerLink]="['/tx', proof.txid]" [queryParams]="{mode:'details', sigs:'all'}" [fragment]="'vin=' + proof.input">Input {{ proof.input + 1 }} ↗</a>
 +    </header>
 +    @if (proof.type === 'triple') {
-+      <b>One signature needs all three parts</b>
++      <b>All three signatures are required</b>
 +      <div class="tree">
 +        <span>secp256k1</span><span>P-521</span><span>SHRINCS<small>Stateless</small></span>
 +      </div>
@@ -764,7 +793,7 @@ index 0000000..3b6818c
 +      <b>One spending path is visible</b>
 +      <div class="tree"><span>P-521<small>Revealed</small></span><span class="hidden-path">Hidden branch<small>Only its hash is known</small></span></div>
 +    }
-+    <p>The revealed script matches the commitment. The node checks signatures.</p>
++    <p>The spending rule matches the address. Signature checks are performed by the network node.</p>
 +    <details>
 +      <summary>Script proof</summary>
 +      <dl>
@@ -778,10 +807,10 @@ index 0000000..3b6818c
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..c465dd9
+index 0000000..b60b02b
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,91 @@
 +:host { display: block; min-width: 0; max-width: 100%; }
 +.ws {
 +  --mint: #60dcc4;
@@ -826,8 +855,14 @@ index 0000000..c465dd9
 +.totals { margin: 16px 0 12px; align-items: flex-end; }
 +.totals strong { display: block; font-size: 18px; }
 +.totals h2 { margin: 3px 0 0; }
++.split { margin-top: 12px; }
++.split span { flex-basis: 0; background: var(--mint); }
++.split .returned, .legend .returned { background: var(--sky); }
++.split .cost, .legend .cost { background: var(--amber); }
++.result strong { color: var(--mint); }
++.return strong { color: var(--sky); }
 +.outputs, .tree { display: flex; gap: 3px; }
-+.outputs { overflow: hidden; border-radius: 5px; }
++.outputs { height: 15px; overflow: hidden; border-radius: 5px; }
 +.outputs a, .legend i { background: var(--mint); }
 +.outputs a:nth-child(3n+2), .legend a:nth-child(3n+2) i { background: var(--sky); }
 +.outputs a:nth-child(3n), .legend a:nth-child(3n) i { background: #b9a2ff; }
@@ -906,10 +941,10 @@ index 0000000..1b6e39a
 +}
 diff --git a/frontend/src/app/shared/waystone/search.ts b/frontend/src/app/shared/waystone/search.ts
 new file mode 100644
-index 0000000..74c79f1
+index 0000000..be2857e
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/search.ts
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,77 @@
 +import { Observable, forkJoin, of } from 'rxjs';
 +import { catchError, map, timeout } from 'rxjs/operators';
 +import { waystoneScript } from '../transaction.utils';
@@ -957,7 +992,9 @@ index 0000000..74c79f1
 +      const options: Match[] = [];
 +      if (tx) { options.push(transaction); }
 +      if (block) { options.push({ path: '/block/', value: hash, label: 'Block' }); }
-+      if (options.length) { return { options }; }
++      if (options.length) {
++        return options.length > 1 ? { options, notice: 'Two matches. Choose a block or transaction.' } : { options };
++      }
 +      return tx === null || block === null ? failure : empty;
 +    }));
 +  }

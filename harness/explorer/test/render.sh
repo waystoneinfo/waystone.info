@@ -33,6 +33,7 @@ if [[ -z "${dist}" ]]; then
   git -C "${src}" apply "${PATCH}"
   cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${src}/frontend/"
   cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${src}/frontend/src/resources/"
+  cp "${EXPLORER_DIR}/assets/waystone-network.css" "${src}/frontend/src/resources/"
   cp "${src}/frontend/src/index.mempool.html" "${src}/frontend/src/index.mempool.waystone.html"
   WAYSTONE_SITE_URL=http://127.0.0.1/ node "${SITE_DIR}/bin/site.mjs" brand "${src}/frontend/src/index.mempool.waystone.html"
   (

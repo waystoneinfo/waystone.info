@@ -43,7 +43,7 @@ function layout(v, { path, title, body, page = '' }) {
 </head>
 <body data-page="${esc(page)}">
 <header class="top">
-<a class="brand" href="/">${SITE_NAME}</a><span class="badge">EXPERIMENTAL · ${CHAIN}-based test network</span>
+<a class="brand" href="/">${SITE_NAME}</a><span class="badge">Public test network · Test coins have no value</span>
 <nav>${nav}<a class="external" href="${esc(v.appUrl)}" rel="noopener">DFX wallet ↗<small>separate DFX service</small></a></nav>
 </header>
 <main>
@@ -52,7 +52,7 @@ ${body}
 </main>
 <footer>
 <p>${NETWORK_NAME} is an experimental test network on a ${CHAIN} chain with the P2MR (BIP-360) and Waystone rules
-(DFX test network v2: secp256k1 + secp521r1 + SHRINCS) of a patched node. Its coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
+(Waystone v2: secp256k1 + secp521r1 + SHRINCS) of a patched node. Its coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
 <p>Built from open source: <a href="/licenses/">source code and licenses</a> (explorer: The Mempool Open Source
 Project, AGPL-3.0, modified; electrs, MIT; Bitcoin Core, MIT, patched). Not affiliated with or endorsed by those
 projects.</p>
@@ -101,9 +101,8 @@ WebSocket of the explorer backend under ${code('/api/v1/')}. Base URL: ${code(v.
 mining, wallet or administration endpoint, no faucet, and no DFX service is behind this site.</p>
 <h2>Test coins</h2>
 <p>${SITE_NAME} gives no coins to anyone: there is no public faucet and no endpoint that mines, generates or pays.
-Coins of this network exist only inside the isolated test setup (its harness mines to its own test addresses over the
-node's private loopback RPC, which this site does not expose) and in the authenticated private regtest workflow of the
-DFX wallet (a separate DFX service: passkey session, per-account limits).</p>
+The DFX wallet can distribute test coins to signed-in accounts under its own limits.
+This explorer cannot create coins or access your wallet.</p>
 <h2>Routes</h2>
 ${table(routes.map(([route, what]) => [route, esc(what)]))}
 <p>Limits: 20 requests per second per client (burst 40), address histories at most 999 transactions per request
@@ -126,7 +125,7 @@ function network(v) {
       [
         'Rules',
         `EXPERIMENTAL, not Bitcoin consensus: ${code('-waystoneexperimental=1')} enforces P2MR (BIP-360, witness
-version 2) with tapscript leaves (0xc0) and the Waystone leaf (0xc2): the DFX test network v2 key 0xa7 and the earlier
+version 2) with tapscript leaves (0xc0) and the Waystone leaf (0xc2): the Waystone v2 key 0xa7 and the earlier
 demo keys 0xa1 and 0xa3, which stay valid for the blocks that hold them`,
       ],
       [
@@ -208,6 +207,7 @@ function status(v) {
 
 function licenses(v) {
   const { core, mempool, electrs, repository } = SOURCES;
+  const sourceUrl = /^[0-9a-f]{40}$/.test(v.sourceRef) ? `${repository.url}/tree/${v.sourceRef}` : repository.url;
   return layout(v, {
     path: '/licenses/',
     title: 'Source code and licenses',
@@ -216,7 +216,7 @@ function licenses(v) {
 General Public License v3.0. Corresponding source: upstream <a href="${esc(mempool.url)}">${esc(mempool.url)}</a> at
 tag ${code(mempool.tag)}, commit ${code(mempool.commit)}, plus the modification
 <a href="/licenses/waystone-branding-${esc(mempool.tag)}.patch">waystone-branding-${esc(mempool.tag)}.patch</a>
-(${code(mempool.patch)} in <a href="${esc(repository.url)}">${esc(repository.name)}</a>, ${code(v.sourceRef)}, SHA-256
+(${code(mempool.patch)} in <a href="${esc(sourceUrl)}">${esc(repository.name)}</a>, ${code(v.sourceRef)}, SHA-256
 ${code(v.brandingPatchSha256)}) and the build configuration in ${code(repository.path)}. No upstream logo or trademark is
 used; ${SITE_NAME} is not affiliated with or endorsed by Mempool Space K.K.</p>
 <h2>Esplora API (MIT)</h2>
@@ -230,7 +230,7 @@ used; ${SITE_NAME} is not affiliated with or endorsed by Mempool Space K.K.</p>
 ${code('34992dc17533c29c7f61d58eebd37ee740e4ab3a')}, unmodified, MIT License, Copyright (c) 2026 21 Fruits (its
 ${code('LICENSE')} is part of the patch, in ${code('src/crypto/shrincs/')}).</p>
 <h2>Site, block producer, status (MIT)</h2>
-<p>${code(repository.path)} in <a href="${esc(repository.url)}">${esc(repository.name)}</a> (${code(v.sourceRef)}),
+<p>${code(repository.path)} in <a href="${esc(sourceUrl)}">${esc(repository.name)}</a> (${code(v.sourceRef)}),
 MIT License, Copyright (c) DFX. They use @noble/curves and @noble/hashes (MIT). nginx (BSD-2-Clause) serves the
 site.</p>`,
   });
@@ -341,7 +341,7 @@ export function brandExplorerIndex(html, siteUrl) {
       /<link id="canonical" rel="canonical" href="[^"]*">/,
       // The explorer's OpenGraphService takes the template's og:image as its default image and falls back to an
       // upstream URL without one, so the template keeps an og:image: the site's own logo.
-      `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg">`,
+      `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><link rel="stylesheet" href="/resources/waystone-network.css"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg">`,
     )
     .replace('</body>', `${EXPLORER_SNIPPET}${BRANDED}</body>`);
 }

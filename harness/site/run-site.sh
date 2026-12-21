@@ -231,6 +231,7 @@ build_explorer() {
     "${repo[@]}" apply --reverse --check "${BRANDING_PATCH}" 2>/dev/null || "${repo[@]}" apply "${BRANDING_PATCH}"
     cp "${EXPLORER_DIR}/mempool-frontend-config.json" "${EXPLORER_DIR}/waystone-customize.json" "${build}/frontend/"
     cp "${EXPLORER_DIR}/assets/waystone-icon.svg" "${EXPLORER_DIR}/assets/waystone-logo.svg" "${build}/frontend/src/resources/"
+    cp "${EXPLORER_DIR}/assets/waystone-network.css" "${build}/frontend/src/resources/"
     # generate-config.js takes src/index.<BASE_MODULE>.<enterprise>.html for a customized build: ours is the upstream
     # index.mempool.html with the site's identity (the same rewrite as for the built files below).
     cp "${build}/frontend/src/index.mempool.html" "${build}/frontend/src/index.mempool.waystone.html"

@@ -63,6 +63,10 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     );
   }
   const licenses = files['licenses/index.html'];
+  assert.ok(licenses.includes(`href="${SOURCES.repository.url}"`));
+  const sourceRef = 'a'.repeat(40);
+  const release = renderSite({ ...values, sourceRef });
+  assert.ok(release['licenses/index.html'].includes(`href="${SOURCES.repository.url}/tree/${sourceRef}"`));
   for (const s of [
     SOURCES.mempool.commit,
     SOURCES.mempool.tag,
@@ -125,6 +129,7 @@ test('brandExplorerIndex: own title and descriptions, no upstream meta or icons,
   assert.match(branded, /<meta name="twitter:title" content="waystone\.info">/);
   assert.match(branded, /<link id="canonical" rel="canonical" href="http:\/\/127\.0\.0\.1:4080\/">/);
   assert.match(branded, /<link rel="icon" type="image\/svg\+xml" href="\/resources\/waystone-icon\.svg">/);
+  assert.ok(branded.includes('<link rel="stylesheet" href="/resources/waystone-network.css">'));
   assert.ok(branded.includes(`${EXPLORER_SNIPPET}<!-- waystone.info --></body>`));
   assert.equal(brandExplorerIndex(branded, 'http://other/'), branded);
 });
