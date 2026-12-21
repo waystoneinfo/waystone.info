@@ -5,7 +5,6 @@
 // ANYONECANPAY, a coinbase input). It checks the signature column and the
 // signature icons inline in the witness rows of the details view. Nothing leaves this machine.
 import test from 'node:test';
-import { NAV_JS } from '../../site/lib/pages.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
@@ -34,11 +33,6 @@ const TYPES = {
 };
 const server = http.createServer((req, res) => {
   const path = normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^(\.\.[/\\])+/, '');
-  // The public host serves the navigation script alongside the Angular dist.
-  if (path === '/site-assets/nav.js') {
-    res.writeHead(200, { 'content-type': TYPES['.js'] });
-    return res.end(NAV_JS);
-  }
   let file = join(DIST, path);
   if (path.startsWith('/api/') || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
@@ -246,16 +240,20 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       await page.goto(url);
       const panel = page.locator('#waystone');
       await panel.waitFor();
-      assert.equal(await panel.locator('svg.branches').count(), 2);
-      assert.equal(await panel.locator('.tree span').count(), 6);
+      const trees = panel.locator('app-taproot-address-scripts .echarts svg');
+      await trees.nth(1).waitFor();
+      assert.equal(await trees.count(), 2);
+      for (const tree of await trees.all()) {
+        for (const label of ['secp256k1', 'P-521', 'SHRINCS']) await tree.getByText(label, { exact: false }).first().waitFor();
+      }
       assert.equal(await page.locator('tx-bowtie-graph').count(), 0);
       assert.ok(await panel.evaluate(el => el.previousElementSibling.innerText.includes('Transaction hex')));
       assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       const visible = () => page.waitForFunction(() => {
-        const r = document.querySelector('#waystone .tree')?.getBoundingClientRect();
+        const r = document.querySelector('#waystone .proof .echarts')?.getBoundingClientRect();
         return r && r.top >= 55 && r.bottom <= innerHeight;
       });
-      await page.locator('app-waystone-overview a[href$="#waystone"]').click();
+      await page.locator('a[href$="#waystone"]').click();
       await visible();
       assert.equal(new URL(page.url()).hash, '#waystone');
       await page.reload();
@@ -264,7 +262,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
     } finally { await context.close(); }
   });
 
-  test(name + ': amounts, proof and a first receipt', async () => {
+  test(name + ': native flow, proof, working Transaction hex link and first receipt', async () => {
     const context = await browser.newContext(viewport);
     try {
       const page = await context.newPage();
@@ -281,28 +279,51 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
         if (url.endsWith('/utxo')) return route.fulfill({json: [{txid: GRANT, vout: 0, value: 10000, status: grant.status}]});
         return route.fulfill({json: [grant]});
       });
-      const card = page.locator('app-waystone-overview section').first();
-      await page.goto(BASE + '/tx/' + ONE);
-      await card.waitFor();
-      const ribbons = card.locator('svg.ribbons');
-      assert.equal(await ribbons.locator('path').count(), 3);
-      assert.ok(await ribbons.evaluate(el => el.getBoundingClientRect().height >= 140));
-      const aligned = await ribbons.evaluate(svg => {
-        const box = svg.getBoundingClientRect();
-        const targets = [...svg.closest('figure').querySelectorAll('.targets > div')];
-        return targets.every((target, i) => {
-          const rect = target.getBoundingClientRect();
-          return Math.abs(rect.y + rect.height / 2 - (box.y + (i + .5) * box.height / targets.length)) < 1;
-        });
-      });
-      assert.ok(aligned, 'ribbons align with the amounts');
+      page.setDefaultTimeout(9000);
+      const hexPath = '/api/tx/' + ONE + '/hex';
+      // Only the actual API route may return this payload. Wrong paths fall back to the SPA.
+      const hex = '020000000001';
+      await context.route(BASE + hexPath, route => route.fulfill({contentType: 'text/plain', body: hex}));
+      await page.goto(BASE + '/tx/' + ONE + '?mode=details&showFlow=true');
+      const graph = page.locator('tx-bowtie-graph');
+      await graph.locator('svg').first().waitFor();
+      assert.equal(await graph.count(), 1);
+      assert.ok(await graph.locator('svg').first().evaluate(svg => svg.getBoundingClientRect().width > 100));
+      await page.locator('#waystone .proof').waitFor();
       assert.match(await page.locator('#waystone').innerText(), /SHRINCS/);
-      assert.match(await card.innerText(), /1\D?670 sats/);
-      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const amounts = page.locator('.amounts');
+      assert.match(await amounts.innerText(), /Returned/);
+      assert.equal(await amounts.locator('app-amount').count(), 4);
+      assert.ok(await amounts.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      const link = page.getByRole('link', {name: 'Transaction hex', exact: true});
+      assert.equal(await link.getAttribute('href'), hexPath);
+      const [tab] = await Promise.all([context.waitForEvent('page'), link.click()]);
+      await tab.waitForLoadState('domcontentloaded');
+      assert.equal(tab.url(), BASE + hexPath);
+      assert.equal(await tab.locator('body').innerText(), hex);
+      await tab.close();
+      for (const path of ['/docs/', '/network/', '/node/', '/status']) {
+        assert.ok(await page.locator(`.link-tree a[href="${path}"]`).count());
+      }
+      if (name === 'mobile') {
+        await page.goto(BASE + '/tx/' + ONE + '?mode=tracker');
+        const actions = page.locator('app-tracker a[href$="/hex"]');
+        await actions.waitFor();
+        assert.equal(await actions.getAttribute('href'), hexPath);
+        const row = actions.locator('..');
+        const boxes = await row.locator('a').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()));
+        assert.equal(boxes.length, 3);
+        assert.ok(boxes.slice(1).every((box, i) => box.left > boxes[i].right + 4));
+        const [raw] = await Promise.all([context.waitForEvent('page'), actions.click()]);
+        await raw.waitForLoadState('domcontentloaded');
+        assert.equal(await raw.locator('body').innerText(), hex);
+        await raw.close();
+      }
       await page.goto(BASE + '/address/' + address);
+      const card = page.locator('app-waystone-overview');
       await card.locator('.move').first().waitFor();
-      assert.match(await card.innerText(), /10\D?000 sats/);
-      assert.equal(await card.locator('.outputs a').count(), 1);
+      assert.equal(await card.locator('.move app-amount').count(), 1);
+      assert.equal(await card.locator('.unspent a[href$="#vout=0"]').count(), 1);
       assert.equal(await card.locator('.proof').count(), 0);
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     } finally { await context.close(); }
