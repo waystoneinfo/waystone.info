@@ -1,0 +1,20 @@
+{
+  "name": "waystone-info",
+  "private": true,
+  "description": "Waystone network site and public explorer",
+  "repository": "github:waystoneinfo/waystone.info",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "bash harness/site/test/run.sh",
+    "test:explorer": "bash harness/explorer/test/run.sh",
+    "test:browser": "bash harness/explorer/test/render.sh"
+  },
+  "dependencies": {
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0"
+  },
+  "devDependencies": {
+    "@dfx.swiss/waystone": "0.2.0-beta.3",
+    "c8": "10.1.3"
+  }
+}
