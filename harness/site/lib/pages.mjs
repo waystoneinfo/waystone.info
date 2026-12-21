@@ -280,22 +280,6 @@ const JS = `(() => {
   }
 })();`;
 
-/** Small fixed links on the explorer pages (injected into the explorer's index.html at build time, not a patch hunk). */
-export const NAV_JS = `(() => {
-  if (document.getElementById('waystone-site-links')) return;
-  const box = document.createElement('div');
-  box.id = 'waystone-site-links';
-  box.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999;display:flex;gap:8px;font:13px system-ui,sans-serif';
-  for (const [href, label] of ${JSON.stringify(NAV.slice(1))}) {
-    const a = document.createElement('a');
-    a.href = href;
-    a.textContent = label;
-    a.style.cssText = 'background:#4fd1a5;color:#111;padding:6px 10px;border-radius:4px;text-decoration:none';
-    box.append(a);
-  }
-  document.body.append(box);
-})();`;
-
 /**
  * Every file of the site's web root (path relative to the root, content), for `v`: `{ siteUrl, appUrl, blockIntervalS,
  * corePatchSha256, brandingPatchSha256, sourceRef }`.
@@ -309,21 +293,17 @@ export function renderSite(v) {
     'licenses/index.html': licenses(v),
     'site-assets/site.css': CSS,
     'site-assets/site.js': JS,
-    'site-assets/nav.js': NAV_JS,
   };
 }
 
-/** The snippet run-site.sh puts before </body> of the explorer's index.html files. */
-export const EXPLORER_SNIPPET = '<script src="/site-assets/nav.js" defer></script>';
-
 const EXPLORER_DESCRIPTION =
   'Waystone public test network explorer (unofficial fork of The Mempool Open Source Project, AGPL-3.0).';
-const BRANDED = '<!-- waystone.info -->';
+export const BRANDED = '<!-- waystone.info -->';
 
 /**
  * The built index.html of the explorer with the identity of waystone.info, as configuration of the build (no patch
  * hunk): title, descriptions, no meta tag or icon of the upstream site (og/twitter images, twitter accounts, domain,
- * favicons), the canonical link to `siteUrl`, the site's icon and the links to the site's pages. Idempotent.
+ * favicons), the canonical link to `siteUrl`, the site's icon. Idempotent.
  */
 export function brandExplorerIndex(html, siteUrl) {
   if (html.includes(BRANDED)) return html;
@@ -343,5 +323,5 @@ export function brandExplorerIndex(html, siteUrl) {
       // upstream URL without one, so the template keeps an og:image: the site's own logo.
       `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><link rel="stylesheet" href="/resources/waystone-network.css"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg">`,
     )
-    .replace('</body>', `${EXPLORER_SNIPPET}${BRANDED}</body>`);
+    .replace('</body>', `${BRANDED}</body>`);
 }

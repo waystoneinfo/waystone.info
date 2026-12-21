@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { intEnv, main } from '../lib/cli.mjs';
-import { EXPLORER_SNIPPET } from '../lib/pages.mjs';
+import { BRANDED } from '../lib/pages.mjs';
 import { listenLoopback } from '../lib/http.mjs';
 import { BURN_ADDRESS } from '../lib/network.mjs';
 
@@ -62,9 +62,9 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
   assert.equal(await main(['brand', html], {}, io), 0);
   await main(['brand', html], { WAYSTONE_SITE_URL: 'http://other/' }, io);
   const branded = readFileSync(html, 'utf8');
-  assert.ok(branded.includes(`x${EXPLORER_SNIPPET}`));
+  assert.ok(branded.includes(`x${BRANDED}`));
   assert.ok(branded.includes('href="http://127.0.0.1:4080/"'));
-  assert.equal(branded.split(EXPLORER_SNIPPET).length, 2);
+  assert.equal(branded.split(BRANDED).length, 2);
 
   const cookie = join(dir, 'electrs', '.cookie');
   assert.equal(await main(['rpcauth', 'electrs', cookie, 'cookie'], {}, io), 0);

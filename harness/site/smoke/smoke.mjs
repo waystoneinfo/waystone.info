@@ -504,7 +504,10 @@ await check('explorer UI: the relayed transaction and its P2MR address', async (
   const tx = await shot('01-explorer-tx');
   await showing('address', `address/${relayed.address}`, [relayed.address, relayed.txid]);
   const address = await shot('02-explorer-address');
-  const links = await page.locator('#waystone-site-links a').allTextContents();
+  const links = await page.locator('.link-tree a').allTextContents();
+  for (const path of ['/docs/', '/network/', '/node/', '/status']) {
+    must(await page.locator(`.link-tree a[href="${path}"]`).count(), `missing footer link to ${path}`);
+  }
   must(links.length >= 4, `the site's links on the explorer page: ${links}`);
   must(!links.some((l) => /faucet/i.test(l)), 'a faucet link');
   // The block page shortens the block hash; its transaction list shows the relayed txid.

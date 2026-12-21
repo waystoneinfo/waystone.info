@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCS_ADDRESS, examples } from '../lib/examples.mjs';
-import { EXPLORER_SNIPPET, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
+import { BRANDED, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
 import { decodeSegwitAddress } from '../lib/bech32.mjs';
 import { BURN_ADDRESS, NODE_FLAGS, PEER_FLAGS, PORTS, SOURCES } from '../lib/network.mjs';
 
@@ -42,7 +42,6 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     'licenses/index.html',
     'network/index.html',
     'node/index.html',
-    'site-assets/nav.js',
     'site-assets/site.css',
     'site-assets/site.js',
     'status/index.html',
@@ -83,8 +82,6 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   for (const flag of PEER_FLAGS) assert.ok(node.includes(esc(flag)), flag);
   assert.ok(node.includes(SOURCES.core.sha256) && node.includes('c'.repeat(64)));
   assert.ok(files['network/index.html'].includes(`127.0.0.1:${PORTS.p2p}`));
-  assert.ok(files['site-assets/nav.js'].includes('"/docs/"'));
-  assert.equal(EXPLORER_SNIPPET, '<script src="/site-assets/nav.js" defer></script>');
   assert.match(docs, /no public faucet and no endpoint that mines, generates or pays/);
 });
 
@@ -130,7 +127,7 @@ test('brandExplorerIndex: own title and descriptions, no upstream meta or icons,
   assert.match(branded, /<link id="canonical" rel="canonical" href="http:\/\/127\.0\.0\.1:4080\/">/);
   assert.match(branded, /<link rel="icon" type="image\/svg\+xml" href="\/resources\/waystone-icon\.svg">/);
   assert.ok(branded.includes('<link rel="stylesheet" href="/resources/waystone-network.css">'));
-  assert.ok(branded.includes(`${EXPLORER_SNIPPET}<!-- waystone.info --></body>`));
+  assert.ok(branded.includes(`${BRANDED}</body>`));
   assert.equal(brandExplorerIndex(branded, 'http://other/'), branded);
 });
 

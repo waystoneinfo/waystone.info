@@ -45,21 +45,23 @@ test('one commitment per input, no inferred rule at receipt', () => {
   assert.equal(walletHistory(mixed.vin[0].prevout.scriptpubkey_address, [mixed], []).moves[0].fee, null);
 });
 
-test('flow ribbons conserve sats for a spend, a reward and an incomplete input', () => {
+test('flow totals conserve sats for a spend, a reward and an incomplete input', () => {
   const tx = fixture('fceddd');
   const f = flow(tx);
-  assert.deepEqual(f.bands.map(b => [b.kind, b.value]), [['out', 4000], ['back', 4330], ['cost', 1670]]);
-  const thickness = f.bands.map(b => Number(b.path.split(' v')[1].split(' ')[0]));
-  assert.deepEqual(thickness, [4000, 4330, 1670].map(value => 48 * value / 10000));
-  assert.equal(f.bands.reduce((sum, b) => sum + b.value, 0), f.amount);
+  assert.equal(f.total - f.returned, 4000);
+  assert.equal(f.returned, 4330);
+  assert.equal(f.fee, 1670);
+  assert.equal(f.total + f.fee, f.amount);
   assert.deepEqual(flow(fixture('d781')).p2mrInputs.map(i => i.index), [0, 1]);
   tx.vin[0].prevout = null;
   for (const is_coinbase of [false, true]) {
     tx.vin[0].is_coinbase = is_coinbase;
-    assert.deepEqual(flow(tx).bands.map(b => [b.kind, b.value]), [['out', 8330]]);
+    assert.equal(flow(tx).total, 8330);
+    assert.equal(flow(tx).amount, null);
+    assert.equal(flow(tx).fee, null);
   }
   tx.vout.forEach(v => { v.value = 0; });
-  assert.deepEqual(flow(tx).bands, []);
+  assert.equal(flow(tx).total, 0);
 });
 
 test('unavailable inputs, unconfirmed transactions and block rewards remain distinct', () => {
