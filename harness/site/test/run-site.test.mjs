@@ -1,6 +1,7 @@
 // Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, and shellcheck. The commands
 // that build and start services run only in run-site.sh itself (see README.md).
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -226,8 +227,9 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
   assert.equal(customize.enterprise, 'waystone');
   assert.equal(customize.branding.site_id, undefined, 'site_id would load statistics from the upstream');
   assert.equal(customize.branding.title, 'waystone.info');
-  assert.equal(customize.branding.header_img, '/resources/waystone-logo.svg');
-  assert.equal(customize.branding.footer_img, '/resources/waystone-logo.svg');
+  const logoHash = createHash('sha256').update(explorer('assets/waystone-logo.svg')).digest('hex').slice(0, 12);
+  assert.equal(customize.branding.header_img, `/resources/waystone-logo.svg?v=${logoHash}`);
+  assert.equal(customize.branding.footer_img, customize.branding.header_img);
   const safe = ['fees', 'difficulty', 'blocks', 'transactions', 'incoming', 'replacements', 'goggles'];
   for (const widget of customize.dashboard.widgets) assert.ok(safe.includes(widget.component), widget.component);
   const patch = explorer('waystone-branding-v3.3.2.patch');
@@ -243,6 +245,7 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
       'frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts',
       'frontend/src/app/components/tracker/tracker.component.html',
       'frontend/src/app/components/transaction/transaction.component.html',
+      'frontend/src/app/components/transaction/transaction.component.ts',
       'frontend/src/app/components/transactions-list/transactions-list.component.html',
       'frontend/src/app/components/transactions-list/transactions-list.component.scss',
       'frontend/src/app/components/transactions-list/transactions-list.component.ts',

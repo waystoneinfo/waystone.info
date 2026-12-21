@@ -309,7 +309,9 @@ export function brandExplorerIndex(html, siteUrl) {
   if (html.includes(BRANDED)) return html;
   const base = siteUrl.endsWith('/') ? siteUrl : `${siteUrl}/`;
   const description = (attr, name) => new RegExp(`(<meta ${attr}="${name}" content=")[^"]*(")`, 'g');
+  // Both the customization script and its logo are cached independently by browsers and the CDN.
   return html
+    .replace('src="/resources/customize.js"', 'src="/resources/customize.js?v=d53571e1bce5"')
     .replace(/<title>[^<]*<\/title>/, '<title>waystone.info - Public test network explorer</title>')
     .replace(description('name', 'description'), `$1${EXPLORER_DESCRIPTION}$2`)
     .replace(description('property', 'og:description'), `$1${EXPLORER_DESCRIPTION}$2`)
@@ -321,7 +323,7 @@ export function brandExplorerIndex(html, siteUrl) {
       /<link id="canonical" rel="canonical" href="[^"]*">/,
       // The explorer's OpenGraphService takes the template's og:image as its default image and falls back to an
       // upstream URL without one, so the template keeps an og:image: the site's own logo.
-      `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><link rel="stylesheet" href="/resources/waystone-network.css"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg">`,
+      `<link id="canonical" rel="canonical" href="${esc(base)}"><link rel="icon" type="image/svg+xml" href="/resources/waystone-icon.svg"><link rel="stylesheet" href="/resources/waystone-network.css"><meta property="og:image" content="${esc(base)}resources/waystone-logo.svg?v=70bb86459cb4">`,
     )
     .replace('</body>', `${BRANDED}</body>`);
 }
