@@ -247,19 +247,26 @@ index 689bf84..2db38c0 100644
          <app-clockchain [height]="blockchainHeight" [width]="blockchainWidth" mode="none"></app-clockchain>
        </div>
 diff --git a/frontend/src/app/components/transaction/transaction.component.html b/frontend/src/app/components/transaction/transaction.component.html
-index 94e28ea..9cbde10 100644
+index 94e28ea..3687024 100644
 --- a/frontend/src/app/components/transaction/transaction.component.html
 +++ b/frontend/src/app/components/transaction/transaction.component.html
-@@ -47,6 +47,9 @@
+@@ -46,6 +46,8 @@
+     </div>
    }
  
++  <app-waystone-overview #waystone [separateDetails]="true"
++    [tx]="network === 'regtest' && !error && !isLoadingTx ? tx : null"></app-waystone-overview>
    @if (!error) {
-+    @if (network === 'regtest' && tx && !isLoadingTx) {
-+      <app-waystone-overview [tx]="tx"></app-waystone-overview>
-+    }
      <app-transaction-details
        [network]="network"
-       [tx]="tx"
+@@ -246,6 +248,7 @@
+         </div>
+       </div>
+     </div>
++    <ng-container *ngTemplateOutlet="waystone.details"></ng-container>
+ 
+   </ng-template>
+ 
 diff --git a/frontend/src/app/components/transactions-list/transactions-list.component.html b/frontend/src/app/components/transactions-list/transactions-list.component.html
 index 56ba6c2..34dfb2e 100644
 --- a/frontend/src/app/components/transactions-list/transactions-list.component.html
@@ -541,10 +548,10 @@ index 650881c..17f2384 100644
      const firstChild = acc < branch ? acc : branch;
 diff --git a/frontend/src/app/shared/waystone/model.ts b/frontend/src/app/shared/waystone/model.ts
 new file mode 100644
-index 0000000..9702971
+index 0000000..99ab4c2
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/model.ts
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,113 @@
 +import type { Transaction, Vin, Vout, Utxo } from '@interfaces/electrs.interface';
 +import { computeLeafHash, computeMerkleRoot, parseWaystoneV2Input, waystoneAddress, waystoneScript } from '../transaction.utils';
 +
@@ -581,11 +588,34 @@ index 0000000..9702971
 +  };
 +}
 +
++// Pool the inputs. An output is a return only when its script also occurs on the input side.
++// No relationship between individual inputs and outputs can be inferred from their ordering.
++function valueBands(total: number, returned: number, fee: number | null) {
++  const groups = [
++    { kind: 'out', label: returned ? 'Other outputs' : 'Outputs', value: total - returned },
++    { kind: 'back', label: 'Returned', value: returned },
++    { kind: 'cost', label: 'Network fee', value: fee ?? 0 },
++  ].filter(g => g.value > 0);
++  const amount = total + (fee ?? 0);
++  const row = 60;
++  const scale = 48;
++  let cursor = (row * groups.length - scale) / 2;
++  return groups.map((group, index) => {
++    const height = scale * group.value / amount;
++    const y = row * (index + .5) - height / 2;
++    const start = cursor;
++    cursor += height;
++    // Each ribbon has the same width at its two ends and fans out to a labelled row.
++    const path = `M0 ${start} C210 ${start} 190 ${y} 400 ${y} v${height} C190 ${y + height} 210 ${cursor} 0 ${cursor} Z`;
++    return { ...group, path };
++  });
++}
++
 +export function flow(tx: Transaction) {
 +  const coinbase = tx.vin.length === 1 && tx.vin[0].is_coinbase;
 +  const scripts = new Set(tx.vin.map(v => v.prevout?.scriptpubkey).filter(Boolean));
 +  const inputs = coinbase ? [] : tx.vin.map((v, i) => ({
-+    ...describe(v.prevout), proof: reveal(v, tx.txid, i), txid: v.txid, vout: v.vout,
++    ...describe(v.prevout), index: i, proof: reveal(v, tx.txid, i), txid: v.txid, vout: v.vout,
 +  }));
 +  const outputs = tx.vout.map(v => ({ ...describe(v), returning: !!v.scriptpubkey && scripts.has(v.scriptpubkey) }));
 +  const total = outputs.reduce((sum, v) => sum + v.value, 0);
@@ -594,7 +624,9 @@ index 0000000..9702971
 +  const fee = amount == null || amount < total ? null : amount - total;
 +  const returned = outputs.reduce((sum, v) => sum + (v.returning ? v.value : 0), 0);
 +  const hasRule = inputs.some(i => i.type === 'P2MR') || outputs.some(o => o.type === 'P2MR');
-+  return { inputs, outputs, total, amount, fee, coinbase, returned, hasRule };
++  const bands = valueBands(total, returned, fee);
++  const p2mrInputs = inputs.filter(i => i.type === 'P2MR');
++  return { inputs, outputs, total, amount, fee, coinbase, returned, hasRule, bands, p2mrInputs };
 +}
 +
 +export function walletHistory(address: string, transactions: Transaction[], coins: Utxo[] | null) {
@@ -635,10 +667,10 @@ index 0000000..9702971
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.html b/frontend/src/app/shared/waystone/overview.component.html
 new file mode 100644
-index 0000000..f99f8a9
+index 0000000..cd13533
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.html
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,205 @@
 +@if (transfer; as f) {
 +  <section class="ws" aria-label="Waystone transaction">
 +    <header>
@@ -647,7 +679,34 @@ index 0000000..f99f8a9
 +        <a [routerLink]="['/block', tx.status.block_height]" class="badge-ok">✓ Confirmed · #{{ tx.status.block_height }}</a>
 +      } @else { <span class="pending">Unconfirmed</span> }
 +    </header>
-+    <h2>{{ f.coinbase ? 'Block reward' : 'Where the test coins went' }}</h2>
++    <header class="flow-title">
++      <h2>{{ f.coinbase ? 'Block reward' : 'Transaction flow' }}</h2>
++      @if (separateDetails && f.hasRule) {
++        <a [routerLink]="['/tx', tx.txid]" queryParamsHandling="preserve" fragment="waystone">
++          {{ f.p2mrInputs.length ? 'Waystone signatures' : 'Waystone outputs' }} ↓
++        </a>
++      }
++    </header>
++    @if (f.bands.length) {
++      <figure class="diagram" aria-label="Distribution of test coins in sats">
++        <div class="source">
++          <span>{{ f.coinbase ? 'Block reward' : f.fee == null ? 'Known outputs' : (f.inputs.length === 1 ? '1 input' : f.inputs.length + ' inputs') }}</span>
++          <strong>{{ (f.fee == null ? f.total : f.amount) | number }} sats</strong>
++        </div>
++        <div class="ribbon-space">
++          <svg class="ribbons" [attr.viewBox]="'0 0 400 ' + f.bands.length * 60" preserveAspectRatio="none" aria-hidden="true">
++            @for (band of f.bands; track band.kind) {
++              <path [attr.class]="band.kind" [attr.d]="band.path" vector-effect="non-scaling-stroke"></path>
++            }
++          </svg>
++        </div>
++        <div class="targets">
++          @for (band of f.bands; track band.kind) {
++            <div [class]="band.kind"><span>{{ band.label }}</span><strong>{{ band.value | number }} sats</strong></div>
++          }
++        </div>
++      </figure>
++    }
 +    <div class="flow">
 +      <div>
 +        <h3>{{ f.coinbase ? 'Source' : 'Inputs · ' + f.inputs.length }}</h3>
@@ -663,14 +722,6 @@ index 0000000..f99f8a9
 +            <strong>{{ item.value == null ? 'Unknown' : (item.value | number) + ' sats' }}</strong>
 +          </div>
 +        }
-+      </div>
-+      <div class="bridge">
-+        <svg viewBox="0 0 90 50" aria-hidden="true">
-+          <path d="M0 6 C25 6 15 25 44 25 S68 6 90 6 M0 44 C25 44 15 25 44 25 S68 44 90 44"/>
-+          <circle cx="45" cy="25" r="13"/><path class="arrow" d="M39 25 H51 M46 20 L51 25 46 30"/>
-+        </svg>
-+        <strong>{{ (f.amount ?? f.total) | number }}</strong>
-+        <small>{{ f.amount == null ? 'sats out' : 'sats in' }}</small>
 +      </div>
 +      <div>
 +        <h3>Outputs · {{ f.outputs.length }}</h3>
@@ -688,37 +739,44 @@ index 0000000..f99f8a9
 +        }
 +      </div>
 +    </div>
-+    @if (f.amount && f.fee != null && f.outputs.length <= 64) {
-+      <div class="outputs split" aria-hidden="true">
-+        @for (out of f.outputs; track $index) {
-+          @if (out.value) {
-+            <span [style.flex-grow]="out.value" [class.returned]="out.returning"></span>
-+          }
-+        }
-+        @if (f.fee) { <span class="cost" [style.flex-grow]="f.fee"></span> }
-+      </div>
-+      <div class="legend">
-+        @if (f.total > f.returned) { <span><i></i>Other outputs · {{ f.total - f.returned | number }} sats</span> }
-+        @if (f.returned) { <span><i class="returned"></i>Returned · {{ f.returned | number }} sats</span> }
-+        <span><i class="cost"></i>Fee · {{ f.fee | number }} sats</span>
-+      </div>
-+    }
 +    @if (f.inputs.length > 4 || f.outputs.length > 4) {
 +      <button type="button" [attr.aria-expanded]="expanded" (click)="expanded = !expanded">{{ expanded ? 'Show fewer' : 'Show all inputs and outputs' }}</button>
 +    }
 +    @if (f.inputs.length > 1) { <p>Inputs are pooled. Individual coins cannot be traced to a particular output.</p> }
-+    @for (input of f.inputs | slice:0:(expanded ? f.inputs.length : 4); track $index) {
-+      @if (input.proof) {
-+        <ng-container *ngTemplateOutlet="rule; context: { $implicit: input.proof }"></ng-container>
-+      } @else if (input.type === 'P2MR') {
-+        <p>Input {{ $index + 1 }} · The explorer cannot identify this P2MR spending rule.</p>
-+      }
-+    }
 +    @if (f.hasRule) {
 +      <p>Bitcoin relay policy warnings refer to Bitcoin. Waystone has its own rules.</p>
 +    }
 +  </section>
++  @if (!separateDetails) {
++    <ng-container *ngTemplateOutlet="details"></ng-container>
++  }
 +}
++
++<ng-template #details>
++  @if (transfer; as f) {
++    @if (f.hasRule) {
++      <section class="ws evidence" id="waystone" aria-label="Waystone spending rules">
++        <header>
++          <h2>{{ f.p2mrInputs.length ? 'Waystone signatures' : 'Waystone outputs' }}</h2>
++          <span class="badge-ok">P2MR · version 2</span>
++        </header>
++        @for (input of f.p2mrInputs | slice:0:(allProofs ? f.p2mrInputs.length : 4); track input.index) {
++          @if (input.proof) {
++            <ng-container *ngTemplateOutlet="rule; context: { $implicit: input.proof }"></ng-container>
++          } @else {
++            <p>Input {{ input.index + 1 }} · The explorer cannot identify this P2MR spending rule.</p>
++          }
++        } @empty {
++          <div class="sealed"><b>P2MR output</b><span aria-hidden="true">→</span><b>Rule hidden until spent</b></div>
++          <p>This transaction creates a Waystone output. Its address alone does not reveal the signatures needed to spend it.</p>
++        }
++        @if (f.p2mrInputs.length > 4) {
++          <button type="button" (click)="allProofs = !allProofs" [attr.aria-expanded]="allProofs">{{ allProofs ? 'Show fewer' : 'Show all P2MR inputs' }}</button>
++        }
++      </section>
++    }
++  }
++</ng-template>
 +
 +<ng-template #destination let-item>
 +  @if (item.address) {
@@ -784,13 +842,26 @@ index 0000000..f99f8a9
 +      <h3>Spending rule · P2MR</h3>
 +      <a [routerLink]="['/tx', proof.txid]" [queryParams]="{mode:'details', sigs:'all'}" [fragment]="'vin=' + proof.input">Input {{ proof.input + 1 }} ↗</a>
 +    </header>
++    <div class="root">
++      <small>Address commitment · {{ short(proof.root) }}</small>
++      <b>{{ proof.type === 'triple' ? 'All three signatures are required' : 'One spending path is visible' }}</b>
++    </div>
 +    @if (proof.type === 'triple') {
-+      <b>All three signatures are required</b>
++      <svg class="branches" viewBox="0 0 300 32" preserveAspectRatio="none" aria-hidden="true">
++        <path d="M150 0 V32 M50 32 V23 Q50 15 58 15 H242 Q250 15 250 23 V32"/>
++        <path d="M150 15 h0.01" stroke-linecap="round" style="stroke-width: 6px"/>
++      </svg>
 +      <div class="tree">
-+        <span>secp256k1</span><span>P-521</span><span>SHRINCS<small>Stateless</small></span>
++        <span>secp256k1<small>64 bytes</small></span>
++        <span>P-521<small>131 bytes</small></span>
++        <span>SHRINCS<small>Stateless · 5,777 bytes</small></span>
 +      </div>
++      <p>These three parts and one byte for the signing mode make up the 5,973-byte signature field.</p>
 +    } @else {
-+      <b>One spending path is visible</b>
++      <svg class="branches" viewBox="0 0 300 32" preserveAspectRatio="none" aria-hidden="true">
++        <path d="M150 0 V15 H83 Q75 15 75 23 V32"/>
++        <path d="M150 15 H217 Q225 15 225 23 V32" stroke-dasharray="4 3"/>
++      </svg>
 +      <div class="tree"><span>P-521<small>Revealed</small></span><span class="hidden-path">Hidden branch<small>Only its hash is known</small></span></div>
 +    }
 +    <p>The spending rule matches the address. Signature checks are performed by the network node.</p>
@@ -807,10 +878,10 @@ index 0000000..f99f8a9
 +</ng-template>
 diff --git a/frontend/src/app/shared/waystone/overview.component.scss b/frontend/src/app/shared/waystone/overview.component.scss
 new file mode 100644
-index 0000000..b60b02b
+index 0000000..e3521f0
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.scss
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,117 @@
 +:host { display: block; min-width: 0; max-width: 100%; }
 +.ws {
 +  --mint: #60dcc4;
@@ -841,24 +912,37 @@ index 0000000..b60b02b
 +.badge-ok, .tag { border-radius: 12px; padding: 4px 10px; font-size: 12px; color: var(--mint); background: #55dcb418; }
 +.tag { display: inline-block; margin-left: 5px; padding: 2px 6px; font-size: 10px; }
 +.pending, .fee { color: var(--amber); }
-+.flow { display: grid; grid-template-columns: minmax(0, 1fr) 100px minmax(0, 1fr); gap: 18px; }
++.flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px; }
 +.flow h3 { margin: 0 0 6px; }
 +.line { border-top: 1px solid var(--hair); padding: 10px 0; overflow-wrap: anywhere; }
 +.line > div > a:first-child, dd { font: 13px/1.5 monospace; overflow-wrap: anywhere; }
-+.bridge { display: grid; align-content: center; justify-items: center; }
-+svg { width: 90px; fill: none; stroke: var(--sky); stroke-width: 1.7; }
-+circle { fill: #203f54; stroke: var(--mint); }
-+.arrow { stroke: var(--mint); }
++.diagram {
++  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
++  align-items: center; margin: 4px 0 22px; padding: 12px 18px;
++  border-radius: 12px; background: #0c1729;
++}
++.source, .targets > div { padding: 5px 14px; min-width: 0; overflow-wrap: anywhere; }
++.diagram span { font-size: 13px; color: #c3d0e6; }
++.diagram strong { display: block; font-size: clamp(16px, 1.9cqw, 22px); }
++.source { text-align: right; border-right: 4px solid #accfff; }
++.targets > div { min-height: 60px; display: flex; flex-direction: column; justify-content: center; position: relative; }
++.targets > div::before {
++  position: absolute; content: ''; left: 0; top: calc(50% - 20px); height: 40px; width: 4px; background: currentColor;
++}
++// Size the drawing from the equal-height label rows, independent of the SVG's aspect ratio.
++.targets { display: grid; grid-auto-rows: 1fr; }
++.ribbon-space { position: relative; align-self: stretch; }
++.ribbons { position: absolute; inset: 0; width: 100%; height: 100%; }
++.ribbons path { fill: currentColor; fill-opacity: .65; stroke: currentColor; stroke-width: .8; }
++.out { color: var(--mint); }
++.back { color: var(--sky); }
++.cost { color: var(--amber); }
 +p, small, .meta { color: #b7c8df; display: block; }
 +small, .meta { font-size: 12px; }
 +p { margin: 10px 0 0; font-size: 13px; }
 +.totals { margin: 16px 0 12px; align-items: flex-end; }
 +.totals strong { display: block; font-size: 18px; }
 +.totals h2 { margin: 3px 0 0; }
-+.split { margin-top: 12px; }
-+.split span { flex-basis: 0; background: var(--mint); }
-+.split .returned, .legend .returned { background: var(--sky); }
-+.split .cost, .legend .cost { background: var(--amber); }
 +.result strong { color: var(--mint); }
 +.return strong { color: var(--sky); }
 +.outputs, .tree { display: flex; gap: 3px; }
@@ -880,20 +964,33 @@ index 0000000..b60b02b
 +.proof header { margin-bottom: 9px; }
 +.proof details { margin-top: 8px; }
 +dl { margin: 10px 0 0; }
-+.tree { position: relative; max-width: 580px; gap: 6px; padding-top: 22px; }
-+.tree::before { content: ''; position: absolute; left: 50%; height: 11px; top: 0; border-left: 1px solid var(--mint); }
++.evidence { scroll-margin-top: 125px; }
++.evidence h2 { margin: 0; }
++.root, .sealed {
++  text-align: center; padding: 10px; border: 1px solid #5577a5; border-radius: 10px;
++  background: #203856; margin: 14px auto 0; max-width: 370px;
++}
++.root small { color: #c3d0e6; }
++.sealed { display: flex; gap: 10px; align-items: center; justify-content: center; }
++.branches, .tree { width: 100%; max-width: 790px; margin: 0 auto; }
++.branches { display: block; height: 32px; fill: none; stroke: var(--mint); stroke-width: 1.5; }
++.branches path { vector-effect: non-scaling-stroke; }
++.tree { gap: 10px; }
 +.tree span {
-+  flex: 1; position: relative; text-align: center; font-weight: 600;
-+  padding: 8px 2px; background: #54dcb511; border: 1px solid #60dcc460;
++  flex: 1; text-align: center; font-weight: 600;
++  padding: 10px 2px; background: #54dcb511; border: 1px solid #60dcc460;
 +  border-radius: 8px; color: var(--mint); overflow-wrap: anywhere;
 +}
 +.tree .hidden-path { border-style: dashed; color: #d2d9eb; background: transparent; }
-+.tree span::before { content: ''; position: absolute; left: 50%; top: -13px; height: 12px; border-left: 1px solid var(--mint); }
-+.tree span:not(:last-child)::after { content: ''; position: absolute; left: 50%; width: calc(100% + 8px); top: -13px; border-top: 1px solid var(--mint); }
 +@container (max-width: 760px) {
 +  .flow { grid-template-columns: 100%; gap: 4px; }
-+  .bridge { display: flex; align-items: center; gap: 8px; }
-+  .bridge svg { transform: rotate(90deg); width: 40px; height: 45px; }
++  .flow-title { margin-bottom: 12px; }
++  .flow-title h2 { margin: 10px 0 0; }
++  .diagram { grid-template-columns: 30% 35% 35%; padding: 5px; }
++  .source, .targets > div { padding: 5px 8px; }
++  .diagram span { font-size: 12px; }
++  .diagram strong { font-size: 14px; }
++  .tree { gap: 4px; }
 +}
 +@container (max-width: 500px) {
 +  .move { grid-template-columns: 1fr 1fr; gap: 4px; }
@@ -904,11 +1001,11 @@ index 0000000..b60b02b
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.ts b/frontend/src/app/shared/waystone/overview.component.ts
 new file mode 100644
-index 0000000..1b6e39a
+index 0000000..6809412
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.ts
-@@ -0,0 +1,31 @@
-+import { Component, Input, OnChanges } from '@angular/core';
+@@ -0,0 +1,36 @@
++import { Component, Input, OnChanges, TemplateRef, ViewChild } from '@angular/core';
 +import type { Transaction, Utxo } from '@interfaces/electrs.interface';
 +import { flow, walletHistory } from './model';
 +
@@ -919,6 +1016,10 @@ index 0000000..1b6e39a
 +  styleUrls: ['./overview.component.scss'],
 +})
 +export class WaystoneOverviewComponent implements OnChanges {
++  // The transaction page hosts the same view's proof template below its Details table.
++  // Sharing the model avoids parsing every input witness again.
++  @ViewChild('details', { static: true }) details: TemplateRef<unknown>;
++  @Input() separateDetails = false;
 +  @Input() tx: Transaction;
 +  @Input() address: string;
 +  @Input() transactions: Transaction[];
@@ -930,9 +1031,10 @@ index 0000000..1b6e39a
 +  transfer: ReturnType<typeof flow>;
 +  history: ReturnType<typeof walletHistory>;
 +  expanded = false;
++  allProofs = false;
 +
 +  ngOnChanges(changes): void {
-+    if (changes.tx || changes.address) { this.expanded = false; }
++    if (changes.tx || changes.address) { this.expanded = this.allProofs = false; }
 +    this.transfer = this.tx?.vin && this.tx?.vout ? flow(this.tx) : null;
 +    this.history = this.address && this.transactions ? walletHistory(this.address, this.transactions, this.coins) : null;
 +  }

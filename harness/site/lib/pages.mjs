@@ -281,7 +281,7 @@ const JS = `(() => {
 })();`;
 
 /** Small fixed links on the explorer pages (injected into the explorer's index.html at build time, not a patch hunk). */
-const NAV_JS = `(() => {
+export const NAV_JS = `(() => {
   if (document.getElementById('waystone-site-links')) return;
   const box = document.createElement('div');
   box.id = 'waystone-site-links';
