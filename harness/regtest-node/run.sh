@@ -12,6 +12,8 @@
 # Needs Ubuntu 24.04 (or similar) with root for the build packages, Python 3.12 and Node.js 24. `build` stops after the
 # build. WAYSTONE_CORE_DIR keeps the build between runs, WAYSTONE_BUILD_JOBS limits its parallel jobs (1 on a host with
 # 2 GiB of memory, which also needs 2 GiB of swap), WAYSTONE_EVIDENCE_DIR receives the verdicts of the scenario.
+# WAYSTONE_LIBRARY, the directory packages/waystone of DFXswiss/packages after `npm run build`, adds the comparison of the
+# node with @dfx.swiss/waystone in both directions.
 set -euo pipefail
 
 if [[ "${WAYSTONE_HARNESS:-}" != "1" ]]; then
@@ -159,4 +161,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 "${HERE}/reference/shrincs_vectors.py" "${WORK
 run_phase enforced 1
 run_phase vanilla 0
 data_directories
+if [[ -n "${WAYSTONE_LIBRARY:-}" ]]; then
+  echo "== the node and @dfx.swiss/waystone in ${WAYSTONE_LIBRARY}"
+  node "${HERE}/library.mjs" "${WAYSTONE_LIBRARY}"
+  export VECTORS="${WAYSTONE_LIBRARY}/src/__tests__/fixtures/wayscript-kat.json"
+  run_phase library 1
+fi
 echo "== evidence in ${EVIDENCE_DIR}"

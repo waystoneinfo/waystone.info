@@ -3,19 +3,31 @@
 // Sends every transaction of ../fixtures/wayscript-cases.json to the node that run.sh started and compares its verdict,
 // and the reason of every refusal, with the expectation. PHASE=enforced: the node enforces the drafts. PHASE=vanilla: the
 // same binary without -waystoneexperimental, for which P2MR outputs are open to anyone, so that every case is valid.
+// PHASE=library: the rules are on, and the cases are the known-answer vectors of @dfx.swiss/waystone in the file VECTORS.
 //
 // It talks only to 127.0.0.1 with the cookie of that node, needs a chain at height 0, uses Node.js alone and exits with a
 // failure as soon as one expectation does not hold.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const { RPC_PORT, DATADIR, EVIDENCE, PHASE } = process.env;
-const enforced = PHASE === 'enforced';
-if (!enforced && PHASE !== 'vanilla') throw new Error('PHASE must be enforced or vanilla');
+import { LIBRARY_ERRORS, libraryCases } from './library-errors.mjs';
+
+const { RPC_PORT, DATADIR, EVIDENCE, PHASE, VECTORS } = process.env;
+if (!['enforced', 'vanilla', 'library'].includes(PHASE)) throw new Error('PHASE must be enforced, vanilla or library');
+const enforced = PHASE !== 'vanilla';
 
 const load = (name) => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const sources = load('../sources.json');
-const { nodeErrors, funding, cases } = load('../fixtures/wayscript-cases.json');
+const own = load('../fixtures/wayscript-cases.json');
+const { funding, cases } = PHASE === 'library' ? libraryCases(JSON.parse(readFileSync(VECTORS, 'utf8'))) : own;
+
+/** The texts of the node, one of which must be its reason to refuse the case. */
+const reasons = ({ expect }) => {
+  const names = PHASE === 'library' ? LIBRARY_ERRORS[expect] : [expect];
+  must(names, `no reason is known for ${expect}`);
+  return names.map((name) => `(${own.nodeErrors[name] ?? name})`);
+};
+const refusedFor = (c, text) => reasons(c).some((reason) => text?.includes(reason));
 
 const CHAIN = enforced
   ? { rules: 3, genesis: '4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a', time: 1798675200, nonce: 1, halving: 210000 }
@@ -112,9 +124,10 @@ evidence.genesis = genesis.hash;
 // Block 1 is fixed apart from its time: its coinbase pays every coin of the cases.
 const now = Math.floor(Date.now() / 1000);
 const first = Buffer.from(funding.tx, 'hex');
-equal(sha256d(first).reverse().toString('hex'), funding.txid, 'txid of the funding transaction');
+const fundingTxid = sha256d(first).reverse().toString('hex');
+if (funding.txid) equal(fundingTxid, funding.txid, 'txid of the funding transaction');
 equal(await rpc('submitblock', block(genesis.hash, Math.max(now, CHAIN.time + 1), first, sha256d(first))), null, 'block 1');
-equal((await rpc('getblock', await rpc('getblockhash', 1))).tx, [funding.txid], 'transactions of block 1');
+equal((await rpc('getblock', await rpc('getblockhash', 1))).tx, [fundingTxid], 'transactions of block 1');
 
 // Block 2 pays the anchor output for the check of the relay policy below; the rest lets the coins mature.
 await rpc('generatetoaddress', 1, PAY_TO_ANCHOR);
@@ -134,26 +147,37 @@ async function verdict(tx) {
   }
 }
 
-for (const c of cases) {
+const refused = new Set();
+const failures = [];
+
+async function check(c) {
   const expected = enforced ? c.expect : 'valid';
   const what = `${c.id} (${c.rule})`;
-  equal((await rpc('decoderawtransaction', c.tx)).txid, c.txid, `${what}: txid`);
+  const { txid, vin } = await rpc('decoderawtransaction', c.tx);
+  if (c.txid) equal(txid, c.txid, `${what}: txid`);
+  c.txid = txid;
+  c.spends = vin.map((input) => `${input.txid}:${input.vout}`);
   const answer = await verdict(c.tx);
   const entry = { id: c.id, expect: expected, node: answer };
   if (expected === 'valid') {
     equal(answer, 'valid', what);
   } else {
-    must(nodeErrors[c.expect], `${what}: no node text for ${c.expect}`);
-    must(answer.includes(`(${nodeErrors[c.expect]})`), `${what}: expected "${nodeErrors[c.expect]}", the node says "${answer}"`);
+    must(refusedFor(c, answer), `${what}: expected ${reasons(c).join(' or ')}, the node says "${answer}"`);
     must(answer.includes(`input ${c.input} of ${c.txid}`), `${what}: another input fails: "${answer}"`);
     // The same transaction in a mined block of our own: refused for the same reason, and the chain stays where it is.
+    must(!refused.has(c.tx), `${what}: the same transaction twice`);
+    refused.add(c.tx);
     const reply = await rpc('submitblock', blockWith(start, c));
-    must(reply && reply.includes(`(${nodeErrors[c.expect]})`), `${what}: submitblock says "${reply}"`);
+    must(refusedFor(c, reply), `${what}: submitblock says "${reply}"`);
     equal((await tipOf()).hash, start.hash, `${what}: tip after the refused block`);
     entry.block = reply;
   }
   evidence.cases.push(entry);
 }
+
+// Every case is checked before the scenario fails, so that one run shows every difference.
+for (const c of cases) await check(c).catch((error) => failures.push(error.message));
+must(failures.length === 0, `${failures.length} of ${cases.length} cases:\n${failures.join('\n')}`);
 
 // Policy: Core's rules are unchanged. A payment to a P2MR output relays, a spend of one does not.
 const anchor = (await rpc('getblock', await rpc('getblockhash', 2), 2)).tx[0];
@@ -161,19 +185,26 @@ const p2mr = cases[0].prevouts[0].scriptPubKey;
 const payment = await rpc('createrawtransaction', [{ txid: anchor.txid, vout: 0 }], [
   { [(await rpc('decodescript', p2mr)).address]: 49.999 }, { data: '00'.repeat(20) }]);
 equal((await rpc('testmempoolaccept', [payment]))[0].allowed, true, 'the mempool takes a payment to a P2MR output');
-const [spend] = await rpc('testmempoolaccept', [cases.find((c) => c.id === 'type-01').tx]);
+const [spend] = await rpc('testmempoolaccept', [cases[0].tx]);
 equal([spend.allowed, spend['reject-reason']], [false, 'bad-txns-nonstandard-inputs'], 'the mempool refuses a spend of a P2MR output');
 
-// Every valid case in one block, and once more when the chain is checked from the blocks on disk.
-const valid = cases.filter((c) => !enforced || c.expect === 'valid');
+// The valid cases in one block, and once more when the chain is checked from the blocks on disk. The library's vectors
+// share coins; there the first case that spends a coin is mined.
+const spent = new Set();
+const valid = cases.filter((c) => {
+  if (enforced && c.expect !== 'valid') return false;
+  const free = c.spends.every((coin) => !spent.has(coin));
+  must(free || PHASE === 'library', `${c.id}: spends the coin of another case`);
+  if (free) c.spends.forEach((coin) => spent.add(coin));
+  return free;
+});
 const { hash } = await rpc('generateblock', 'raw(51)', valid.map((c) => c.tx));
 const mined = await rpc('getblock', hash);
 equal(mined.tx.slice(1), valid.map((c) => c.txid), 'transactions of the block with every valid case');
 equal((await tipOf()).hash, hash, 'tip');
 must(await rpc('verifychain', 4, 0), 'verifychain');
 if (enforced) {
-  const refused = cases.length - valid.length;
-  equal((await rpc('getchaintips')).filter((t) => t.status === 'invalid').length, refused, 'invalid blocks the node remembers');
+  equal((await rpc('getchaintips')).filter((t) => t.status === 'invalid').length, refused.size, 'invalid blocks the node remembers');
 }
 
 evidence.block = { hash, height: mined.height, weight: mined.weight, transactions: mined.tx.length };

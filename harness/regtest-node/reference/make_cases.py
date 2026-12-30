@@ -517,11 +517,12 @@ def other_outputs():
     control = bytes([0xc0 | output[1] & 1]) + x
     p2mr = anyone('wrapped').spk
     p2sh = b'\xa9\x14' + hashlib.new('ripemd160', sha256(p2mr)).digest() + b'\x87'
+    # The programs without rules are not zero: a scriptPubKey that ends in a false value is unspendable since ever.
     kinds = (
         ('p2tr', 'P2TR (script path, a real BIP 341 annex)', taproot, b'', [code, control]),
         ('p2a', 'P2A', P2A, b'', []),
-        ('v2-20-bytes', 'a witness v2 output with a 20-byte program', b'\x52\x14' + bytes(20), b'', [b'x']),
-        ('v3', 'a witness v3 output', b'\x53\x20' + bytes(32), b'', [b'x']),
+        ('v2-20-bytes', 'a witness v2 output with a 20-byte program', b'\x52\x14' + b'\x01' * 20, b'', [b'x']),
+        ('v3', 'a witness v3 output', b'\x53\x20' + b'\x01' * 32, b'', [b'x']),
         ('p2sh-p2mr', 'a P2SH output that wraps a P2MR scriptPubKey', p2sh, script(p2mr), [b'x']))
     for name, text, spk, script_sig, stack in kinds:
         def build_for(spk=spk, script_sig=script_sig, stack=stack):

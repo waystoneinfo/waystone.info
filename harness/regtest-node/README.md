@@ -67,6 +67,9 @@ python3 harness/regtest-node/reference/make_cases.py --check # the fixtures are 
    ones are mined.
 3. **`scenario.mjs`, option off:** the same transactions, all valid, because P2MR outputs are open to anyone there.
 4. **Data directories:** another chain and another rules version are refused, and no file changes.
+5. **Library**, when `WAYSTONE_LIBRARY` names the built `packages/waystone` of DFXswiss/packages: `@dfx.swiss/waystone`
+   gives the expected verdict and rule for every case (`library.mjs`), and the node does for every known-answer vector of
+   the library (`scenario.mjs`).
 
 `reference/wayscript.py` implements the drafts a second time, in Python and without any code of the patch or of
 `@dfx.swiss/waystone`. `make_cases.py` builds each case with it, compares its verdict with the expectation written next to
