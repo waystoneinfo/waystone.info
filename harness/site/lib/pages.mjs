@@ -230,7 +230,9 @@ curl -fsSLO ${v.siteUrl}node/waystone-experimental-v${s.version}.patch
 echo "${v.corePatchSha256}  waystone-experimental-v${s.version}.patch" | sha256sum -c -
 tar xzf bitcoin-${s.version}.tar.gz && cd bitcoin-${s.version}
 patch -p1 < ../waystone-experimental-v${s.version}.patch
-cmake -B build -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF
+cmake -B build -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \\
+  -DBUILD_FUZZ_BINARY=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF \\
+  -DBUILD_KERNEL_LIB=OFF
 cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli`)}
 <p>Build packages (Ubuntu): ${code('build-essential cmake pkgconf python3 libevent-dev libboost-dev libssl-dev')}.
 The same steps build on x86-64 and arm64 (aarch64) Linux. The patch carries SHRINCS (shrincs-c, MIT, C99) under
