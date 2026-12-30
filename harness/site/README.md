@@ -164,7 +164,7 @@ cover the viewer's browser: there only configuration and code keep the pages fro
   configured it also mines the queued transactions (below).
 - Relay: `POST /api/tx` goes through electrs to the node's mempool. The patch leaves Core's mempool policy unchanged:
   payments to P2MR addresses are standard; spends of P2MR outputs are non-standard, so the mempool refuses them (`smoke`
-  asserts both, including that the scenario's anyone-can-spend-style P2MR coins cannot be taken through the relay).
+  asserts both, including that a P2MR coin under an undefined leaf version cannot be taken through the relay).
 - P2P: the main node listens on `127.0.0.1:18444`, makes no outbound connection itself and has no DNS seed; a compatible
   node connects with `-addnode=127.0.0.1:18444` and the flags on `/node/`.
 

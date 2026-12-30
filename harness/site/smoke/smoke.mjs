@@ -557,7 +557,7 @@ await check(
 );
 await check('explorer branding: own title, logo and icon; no upstream logo, meta or statistics script', async () => {
   await page.goto(BASE);
-  await page.waitForSelector('img[src="/resources/waystone-logo.svg"]', { timeout: 60_000 });
+  await page.waitForSelector('img[src^="/resources/waystone-logo.svg?v="]', { timeout: 60_000 });
   const html = await page.content();
   must(/<title>[^<]*waystone\.info/i.test(html), 'title');
   must(!/mempool\.space|stats\.mempool|matomo|twitter:site/i.test(html), 'upstream meta or statistics in the page');
