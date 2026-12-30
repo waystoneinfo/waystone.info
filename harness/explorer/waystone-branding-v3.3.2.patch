@@ -232,15 +232,23 @@ index 5f2896b..6e21a6f 100644
      if (searchText) {
        this.isSearching = true;
 diff --git a/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts b/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
-index 3b2f9bf..72df61d 100644
+index 3b2f9bf..46f1215 100644
 --- a/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
 +++ b/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts
-@@ -1,3 +1,4 @@
+@@ -1,9 +1,11 @@
 +import type { Evidence } from '@app/shared/waystone/model';
  import { Component, ChangeDetectionStrategy, Input, OnChanges, NgZone, Output, SimpleChanges, ChangeDetectorRef, EventEmitter } from '@angular/core';
  import { Router } from '@angular/router';
  import { Location } from '@angular/common';
-@@ -13,7 +14,8 @@ interface TaprootTree {
+ import { EChartsOption } from '@app/graphs/echarts';
+ import { ScriptInfo } from '@app/shared/script.utils';
+-import { computeLeafHash, taggedHash, addressToScriptPubKey } from '@app/shared/transaction.utils';
++import { hexByte, WAYSCRIPT_LEAF_VERSION } from '@app/shared/waystone/wayscript';
++import { computeLeafHash, computeMerkleRoot, taggedHash, addressToScriptPubKey } from '@app/shared/transaction.utils';
+ import { StateService } from '@app/services/state.service';
+ import { AsmStylerPipe } from '@app/shared/pipes/asm-styler/asm-styler.pipe';
+ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
+@@ -13,7 +15,8 @@ interface TaprootTree {
    value?: LeafNode;
    special?: 'internalKey' | 'merkleRoot';
    depth?: number;
@@ -250,7 +258,7 @@ index 3b2f9bf..72df61d 100644
    // ECharts properties
    symbol?: string;
    symbolSize?: number;
-@@ -37,6 +39,7 @@ interface LeafNode {
+@@ -37,6 +40,7 @@ interface LeafNode {
  })
  export class TaprootAddressScriptsComponent implements OnChanges {
    @Input() address: string;
@@ -258,7 +266,7 @@ index 3b2f9bf..72df61d 100644
    @Input() scripts: Map<string, ScriptInfo>;
    @Output() tapTreeIncomplete = new EventEmitter<boolean>(true);
  
-@@ -69,6 +72,10 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -69,6 +73,10 @@ export class TaprootAddressScriptsComponent implements OnChanges {
    ) { }
  
    ngOnChanges(changes: SimpleChanges) {
@@ -269,7 +277,7 @@ index 3b2f9bf..72df61d 100644
      if (changes.scripts?.currentValue && changes.scripts.currentValue.size) {
        this.buildTree(Array.from(this.scripts.values()));
        this.prepareTree(this.tree, 0);
-@@ -78,6 +85,49 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -78,6 +86,71 @@ export class TaprootAddressScriptsComponent implements OnChanges {
      }
    }
  
@@ -282,10 +290,11 @@ index 3b2f9bf..72df61d 100644
 +    fontFamily: 'system-ui',
 +  };
 +
-+  // P2MR commits directly to the script tree. There is no internal key or key path.
-+  // The three children below a v2 script are checks in that one leaf, not alternative paths.
++  // P2MR commits directly to the script tree. There is no internal key or key path. The children below a leaf are the
++  // keys or signatures its one script checks, not alternative paths.
 +  private drawWaystoneProof(proof: Evidence): void {
 +    const vinId = /^[0-9a-f]{64}$/.test(proof.txid) ? proof.txid + ':' + proof.input : undefined;
++    const short = (hash: string) => hash.slice(0, 10) + '…' + hash.slice(-10);
 +    const node = (name: string, title: string, label: string, content: string,
 +      backgroundColor: string, children?: TaprootTree[]): TaprootTree => ({
 +      name, children, vinId, symbol: 'none',
@@ -295,31 +304,52 @@ index 3b2f9bf..72df61d 100644
 +      },
 +      tooltip: [{ label, content }],
 +    });
-+    const root = (name: string) => name.slice(0, 10) + '…' + name.slice(-10);
-+    const leaf = node(proof.leaf, proof.type === 'triple' ? 'All 3 required' : 'P-521',
-+      'Script hash', root(proof.leaf), '#ffc107');
-+    if (proof.type === 'triple') {
-+      leaf.children = [
-+        node('secp256k1', 'secp256k1', 'BIP-340', '64 bytes', 'var(--tertiary)'),
-+        node('P-521', 'P-521', 'Schnorr', '131 bytes', 'var(--tertiary)'),
-+        node('SHRINCS', 'SHRINCS', 'Stateless', '5,777 bytes', 'var(--tertiary)'),
-+      ];
++    const checks = proof.checks || [];
++    const [only] = checks;
++    let children: TaprootTree[];
++    let title = proof.version === WAYSCRIPT_LEAF_VERSION ? 'Script' : 'Leaf ' + hexByte(proof.version);
++    if (checks.length > 1) {
++      title = `${proof.required} of ${checks.length} keys`;
++      children = checks.map((check, i) => node(`key ${i}`, 'Key ' + hexByte(check.keyType), check.name,
++        check.signed ? check.bytes.toLocaleString('en-US') + ' bytes' : 'No signature', 'var(--tertiary)'));
++    } else if (only) {
++      title = only.parts.length > 1 ? `All ${only.parts.length} required` : only.known ? only.name : 'Key ' + hexByte(only.keyType);
++      if (only.parts.length > 1) {
++        children = only.parts.map(part => node(part.name, part.name, part.mode ? 'Hash-based, ' + part.mode : 'Schnorr',
++          part.bytes ? part.bytes.toLocaleString('en-US') + ' bytes' : 'No signature', 'var(--tertiary)'));
++      }
 +    }
-+    const paths = [leaf];
-+    if (proof.sibling) {
-+      paths.push(node(proof.sibling, 'Hidden path', 'Branch hash', root(proof.sibling), 'var(--grey)'));
-+      paths.sort((a, b) => a.name < b.name ? -1 : 1);
++    let tree = node(proof.leaf, title, 'Leaf hash', short(proof.leaf), '#ffc107', children);
++    let levels = children ? 1 : 0;
++    // A path has up to 128 steps: draw the ones next to the leaf and count the others.
++    const shown = proof.path.length > 6 ? 5 : proof.path.length;
++    const hidden = proof.path.length - shown;
++    for (let i = 0; i < shown; i++) {
++      const sibling = node(proof.path[i], 'Hidden path', 'Branch hash', short(proof.path[i]), 'var(--grey)');
++      const pair = [tree, sibling].sort((a, b) => a.name < b.name ? -1 : 1);
++      const last = i === proof.path.length - 1;
++      const hash = last ? proof.root : computeMerkleRoot(proof.script, proof.version, proof.path.slice(0, i + 1));
++      tree = node(hash, last ? 'P2MR' : 'Branch', last ? 'Merkle root' : 'Branch hash', short(hash), last ? 'var(--primary)' : 'var(--grey)', pair);
++      levels++;
 +    }
-+    this.tree = node(proof.root, 'P2MR', 'Merkle root', root(proof.root), 'var(--primary)', paths);
-+    this.depth = this.depthShown = proof.type === 'triple' ? 2 : 1;
-+    this.height = 40 + this.depth * 58;
++    if (hidden) {
++      tree = node('hidden', `${hidden} more levels`, 'Merkle path', `${proof.path.length} hashes`, 'var(--grey)', [tree]);
++      levels++;
++    }
++    if (hidden || !proof.path.length) {
++      tree = node(proof.root, 'P2MR', 'Merkle root', short(proof.root), 'var(--primary)', [tree]);
++      levels++;
++    }
++    this.tree = tree;
++    this.depth = this.depthShown = levels;
++    this.height = 40 + levels * 58;
 +    this.prepareChartOptions(this.tree);
 +  }
 +
    buildTree(scripts: ScriptInfo[]): void {
      this.depth = 0;
      this.maybeTapTreeIncomplete = false;
-@@ -202,14 +252,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -202,14 +275,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
      node.depth = depth;
      node.symbol = 'none';
  
@@ -335,7 +365,7 @@ index 3b2f9bf..72df61d 100644
  
      if (depth === 0) {
        node.symbol = 'none';
-@@ -343,11 +386,12 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -343,11 +409,12 @@ export class TaprootAddressScriptsComponent implements OnChanges {
                  </tr>`
            ).join('');
  
@@ -351,7 +381,7 @@ index 3b2f9bf..72df61d 100644
                  <td style="color: #b1b1b1; text-align: right">
                    <a href="${this.relativeUrlPipe.transform('/tx/' + txid)}?mode=details#vin=${vinIndex}">${txid.slice(0, 10) + '…' + txid.slice(-10)}</a>
                  </td>
-@@ -403,7 +447,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -403,7 +470,7 @@ export class TaprootAddressScriptsComponent implements OnChanges {
          bottom: '20',
          right: 0,
          left: 0,
@@ -360,7 +390,7 @@ index 3b2f9bf..72df61d 100644
          lineStyle: {
            curveness: 0.9,
            width: 2,
-@@ -435,19 +479,21 @@ export class TaprootAddressScriptsComponent implements OnChanges {
+@@ -435,19 +502,21 @@ export class TaprootAddressScriptsComponent implements OnChanges {
        return;
      }
  
@@ -601,7 +631,7 @@ index 14452eb..40316c2 100644
      }
    }
 diff --git a/frontend/src/app/components/transactions-list/transactions-list.component.html b/frontend/src/app/components/transactions-list/transactions-list.component.html
-index 56ba6c2..34dfb2e 100644
+index 56ba6c2..76096c6 100644
 --- a/frontend/src/app/components/transactions-list/transactions-list.component.html
 +++ b/frontend/src/app/components/transactions-list/transactions-list.component.html
 @@ -58,7 +58,11 @@
@@ -609,8 +639,8 @@ index 56ba6c2..34dfb2e 100644
                    <td class="sig-td">
                      <div class="sig-stack">
 -                      @if (!tx['_sigs']?.[vindex]?.length) {
-+                      @if (tx['_sigUnrecognized']?.[vindex]) {
-+                        <span class="sig sig-key sig-unrecognized" ngbTooltip="unrecognized signature">
++                      @if (tx['_sigNotes']?.[vindex]; as note) {
++                        <span class="sig sig-key sig-unrecognized" [ngbTooltip]="note">
 +                          <fa-icon [icon]="['fas', 'circle-question']" [fixedWidth]="true"></fa-icon>
 +                        </span>
 +                      } @else if (!tx['_sigs']?.[vindex]?.length) {
@@ -659,33 +689,34 @@ index 2aede0c..fc645ef 100644
  
  	&.sig-key {
 diff --git a/frontend/src/app/components/transactions-list/transactions-list.component.ts b/frontend/src/app/components/transactions-list/transactions-list.component.ts
-index 4e40d4e..bd9b84f 100644
+index 4e40d4e..2ad822b 100644
 --- a/frontend/src/app/components/transactions-list/transactions-list.component.ts
 +++ b/frontend/src/app/components/transactions-list/transactions-list.component.ts
-@@ -15,7 +15,7 @@ import { OrdApiService } from '@app/services/ord-api.service';
+@@ -15,7 +15,8 @@ import { OrdApiService } from '@app/services/ord-api.service';
  import { Inscription } from '@app/shared/ord/inscription.utils';
  import { Etching, Runestone } from '@app/shared/ord/rune.utils';
  import { ADDRESS_SIMILARITY_THRESHOLD, AddressMatch, AddressSimilarity, AddressType, AddressTypeInfo, checkedCompareAddressStrings, detectAddressType } from '@app/shared/address-utils';
 -import { processInputSignatures, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
-+import { processInputSignatures, isUnrecognizedInputSignature, allInputsUnsigned, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
++import { inputSignatureNote } from '@app/shared/waystone/wayscript';
++import { processInputSignatures, allInputsUnsigned, Sighash, SigInfo, SighashLabels, parseTaproot } from '@app/shared/transaction.utils';
  import { ActivatedRoute } from '@angular/router';
  import { SighashFlag } from '@app/shared/transaction.utils';
  
-@@ -317,6 +317,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
+@@ -317,6 +318,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
            // process signature data
            if (tx.vin.length && !tx.vin[0].is_coinbase) {
              tx['_sigs'] = tx.vin.map(vin => processInputSignatures(vin));
-+            // waystone.info: a witness the explorer cannot read is no proof of a missing signature
-+            tx['_sigUnrecognized'] = tx.vin.map(vin => isUnrecognizedInputSignature(vin));
++            // waystone.info: a witness without a signature the explorer can read is no proof of a missing signature
++            tx['_sigNotes'] = tx.vin.map(vin => inputSignatureNote(vin));
              tx['_sigmap'] = tx['_sigs'].reduce((map, sigs, vindex) => {
                sigs.forEach(sig => {
                  map[sig.signature] = { sig, vindex };
-@@ -326,7 +328,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
+@@ -326,7 +329,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
  
              if (!tx['_interestingSignatures']) {
                tx['_interestingSignatures'] = tx['_sigs'].some(sigs => sigs.some(sig => this.sigIsInteresting(sig)))
 -                || tx['_sigs'].every(sigs => !sigs?.length);
-+                || allInputsUnsigned(tx['_sigs'], tx['_sigUnrecognized']);
++                || allInputsUnsigned(tx['_sigs'], tx['_sigNotes']);
              }
            }
            tx['_showSignatures'] = this.shouldShowSignatures(tx);
@@ -763,10 +794,15 @@ index 026c0ab..90ee13b 100644
      </div>
      <div class="row version" [style]="{'background-color': isServicesPage ? 'var(--bg)' : ''}">
 diff --git a/frontend/src/app/shared/transaction.utils.ts b/frontend/src/app/shared/transaction.utils.ts
-index 650881c..17f2384 100644
+index 650881c..54b456d 100644
 --- a/frontend/src/app/shared/transaction.utils.ts
 +++ b/frontend/src/app/shared/transaction.utils.ts
-@@ -171,6 +171,8 @@ export const SighashLabels: Record<number, string> = {
+@@ -1,3 +1,4 @@
++import { parseP2mrInput } from './waystone/wayscript';
+ import { TransactionFlags } from '@app/shared/filters.utils';
+ import { getVarIntLength, parseMultisigScript, isPoint, parseTapscriptMultisig, parseTapscriptUnanimousMultisig, ScriptInfo } from '@app/shared/script.utils';
+ import { Transaction, Vin, Utxo } from '@interfaces/electrs.interface';
+@@ -171,6 +172,8 @@ export const SighashLabels: Record<number, string> = {
  export interface SigInfo {
    signature: string;
    sighash: SighashValue;
@@ -775,75 +811,19 @@ index 650881c..17f2384 100644
  }
  
  export class Sighash {
-@@ -270,6 +272,67 @@ export function extractSchnorrSignatures(witnesses: string[]): SigInfo[] {
+@@ -270,6 +273,11 @@ export function extractSchnorrSignatures(witnesses: string[]): SigInfo[] {
    return signatures;
  }
  
-+/*
-+ * waystone.info: Waystone v2 inputs of the DFX test network (DFXswiss/packages, packages/waystone). EXPERIMENTAL
-+ * ENCODING OF AN ISOLATED REGTEST CHAIN, NOT BITCOIN CONSENSUS. The spent output is P2MR (BIP 360, witness version 2,
-+ * `OP_2 OP_PUSHBYTES_32 <merkle root>`) of exactly one leaf of version 0xc2, and the witness is exactly
-+ * [signature, leaf script, control block c3]: the signature is 5973 bytes, BIP-340 secp256k1 (64) || P-521 Schnorr
-+ * (131) || SHRINCS stateless (5777, first byte 0xff) || SIGHASH_ALL (01); the leaf script is 150 bytes,
-+ * `4c 93 a7 || secp256k1 (32) || P-521 (66) || SHRINCS (48) || ac`. The explorer checks this encoding and that the output
-+ * commits to the leaf (computeLeafHash); it does not verify the three signatures, the node does.
-+ */
-+const P2MR_SCRIPTPUBKEY = /^5220[0-9a-f]{64}$/;
-+const LOWER_HEX = /^(?:[0-9a-f]{2})*$/;
-+const WAYSTONE_V2_LEAF_VERSION = 0xc2;
-+const WAYSTONE_V2_CONTROL_BLOCK = 'c3';
-+const WAYSTONE_V2_LEAF_SCRIPT = /^4c93a7[0-9a-f]{292}ac$/;
-+const WAYSTONE_V2_SIGNATURE_HEX_LENGTH = (64 + 131 + 5777 + 1) * 2;
-+const WAYSTONE_V2_SHRINCS_AT = (64 + 131) * 2;
-+export const WAYSTONE_V2_SIGNATURE_LABEL = 'SIGHASH_ALL (Waystone v2: secp256k1 + P-521 + SHRINCS; not verified by the explorer)';
-+
-+export type WaystoneV2Input =
-+  { kind: 'signed', signature: SigInfo } |
-+  { kind: 'unsigned' } |
-+  { kind: 'unrecognized' };
-+
-+// The Waystone v2 reading of an input that spends a P2MR output; null for an input that spends anything else.
-+export function parseWaystoneV2Input(vin: Vin): WaystoneV2Input | null {
-+  const scriptpubkey = vin?.prevout?.scriptpubkey;
-+  if (typeof scriptpubkey !== 'string' || !P2MR_SCRIPTPUBKEY.test(scriptpubkey)) {
-+    return null;
-+  }
-+  const witness = vin.witness;
-+  if (!witness?.length) {
-+    return { kind: 'unsigned' };
-+  }
-+  if (witness.length !== 3 || !witness.every(item => typeof item === 'string' && LOWER_HEX.test(item))) {
-+    return { kind: 'unrecognized' };
-+  }
-+  const [signature, script, controlBlock] = witness;
-+  if (controlBlock !== WAYSTONE_V2_CONTROL_BLOCK || !WAYSTONE_V2_LEAF_SCRIPT.test(script)
-+    || computeLeafHash(script, WAYSTONE_V2_LEAF_VERSION) !== scriptpubkey.slice(4)) {
-+    return { kind: 'unrecognized' };
-+  }
-+  if (!signature.length) {
-+    return { kind: 'unsigned' };
-+  }
-+  if (signature.length !== WAYSTONE_V2_SIGNATURE_HEX_LENGTH || !signature.endsWith('01')
-+    || signature.slice(WAYSTONE_V2_SHRINCS_AT, WAYSTONE_V2_SHRINCS_AT + 2) !== 'ff') {
-+    return { kind: 'unrecognized' };
-+  }
-+  return { kind: 'signed', signature: { signature, sighash: SighashFlag.ALL, label: WAYSTONE_V2_SIGNATURE_LABEL } };
-+}
-+
-+// Whether the explorer can read an input's witness neither as signed nor as unsigned (a P2MR spend it does not know).
-+export function isUnrecognizedInputSignature(vin: Vin): boolean {
-+  return parseWaystoneV2Input(vin)?.kind === 'unrecognized';
-+}
-+
-+// Whether every input is proven unsigned: no signature and no witness the explorer cannot read.
-+export function allInputsUnsigned(sigs: SigInfo[][], unrecognized: boolean[]): boolean {
-+  return sigs.every((inputSigs, vindex) => !inputSigs?.length && !unrecognized?.[vindex]);
++// waystone.info: whether every input is proven unsigned, without a signature and without a note on its witness.
++export function allInputsUnsigned(sigs: SigInfo[][], notes: (string | null)[]): boolean {
++  return sigs.every((inputSigs, vindex) => !inputSigs?.length && !notes?.[vindex]);
 +}
 +
  export function processInputSignatures(vin: Vin): SigInfo[] {
    const addressType = vin.prevout?.scriptpubkey_type as AddressType;
    let signatures: SigInfo[] = [];
-@@ -296,9 +359,14 @@ export function processInputSignatures(vin: Vin): SigInfo[] {
+@@ -296,9 +304,11 @@ export function processInputSignatures(vin: Vin): SigInfo[] {
        const taprootInfo = parseTaproot(vin.witness);
        signatures = extractSchnorrSignatures(taprootInfo.stack);
      } break;
@@ -851,16 +831,13 @@ index 650881c..17f2384 100644
 +    default: {
        // non-signed input types?
 -      break;
-+      // waystone.info: a Waystone v2 spend of a P2MR output
-+      const waystone = parseWaystoneV2Input(vin);
-+      if (waystone?.kind === 'signed') {
-+        signatures = [waystone.signature];
-+      }
++      // waystone.info: a spend of a P2MR output
++      signatures = parseP2mrInput(vin)?.signatures ?? [];
 +    } break;
    }
    return signatures;
  }
-@@ -2051,6 +2119,35 @@ function bech32Decode(address: string): { prefix: string, words: number[], encod
+@@ -2051,6 +2061,35 @@ function bech32Decode(address: string): { prefix: string, words: number[], encod
    return { prefix, words: words.slice(0, -6), encoding };
  }
  
@@ -896,7 +873,7 @@ index 650881c..17f2384 100644
  function bech32ToSpk(address: string, network: string): string | null {
    const expectedHrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
    try {
-@@ -2544,7 +2641,7 @@ export function computeLeafHash(scriptHex: string, leafVersion: number): string
+@@ -2544,7 +2583,7 @@ export function computeLeafHash(scriptHex: string, leafVersion: number): string
    return taggedHash('TapLeaf', versionHex + scriptSizeHex + scriptHex);
  }
  
@@ -907,34 +884,20 @@ index 650881c..17f2384 100644
      const firstChild = acc < branch ? acc : branch;
 diff --git a/frontend/src/app/shared/waystone/model.ts b/frontend/src/app/shared/waystone/model.ts
 new file mode 100644
-index 0000000..826592c
+index 0000000..1957015
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/model.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,75 @@
 +import type { Transaction, Vin, Vout, Utxo } from '@interfaces/electrs.interface';
-+import { computeLeafHash, computeMerkleRoot, parseWaystoneV2Input, waystoneAddress, waystoneScript } from '../transaction.utils';
++import { waystoneAddress, waystoneScript } from '../transaction.utils';
++import { describeLeaf, parseP2mrInput, RevealedLeaf } from './wayscript';
 +
-+export type Evidence = {
-+  type: 'triple' | 'legacy';
-+  txid: string;
-+  input: number;
-+  root: string;
-+  leaf: string;
-+  sibling?: string;
-+};
++export type Evidence = RevealedLeaf & { txid: string, input: number, title: string, text: string };
 +
++// The leaf an input reveals, once the spent output is proven to commit to it.
 +export function reveal(vin: Vin, txid: string, input: number): Evidence | null {
-+  const root = vin.prevout?.scriptpubkey;
-+  if (!/^5220[0-9a-f]{64}$/.test(root) || vin.witness?.length !== 3) { return null; }
-+  const [signature, script, control] = vin.witness;
-+  if (parseWaystoneV2Input(vin)?.kind === 'signed') {
-+    return { type: 'triple', txid, input, root: root.slice(4), leaf: root.slice(4) };
-+  }
-+  if (!/^[0-9a-f]{262}01$/.test(signature) || !/^43a1[0-9a-f]{132}ac$/.test(script)
-+      || !/^c3[0-9a-f]{64}$/.test(control)) { return null; }
-+  const sibling = control.slice(2);
-+  if (computeMerkleRoot(script, 0xc2, [sibling]) !== root.slice(4)) { return null; }
-+  return { type: 'legacy', txid, input, root: root.slice(4), leaf: computeLeafHash(script, 0xc2), sibling };
++  const leaf = parseP2mrInput(vin)?.leaf;
++  return leaf ? { ...leaf, ...describeLeaf(leaf), txid, input } : null;
 +}
 +
 +function describe(output: Vout | undefined) {
@@ -1002,10 +965,10 @@ index 0000000..826592c
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.html b/frontend/src/app/shared/waystone/overview.component.html
 new file mode 100644
-index 0000000..9e9e8ff
+index 0000000..3203c9e
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.html
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,140 @@
 +<ng-template #amounts>
 +  @if (transfer; as f) {
 +    <div class="amounts small d-flex flex-wrap justify-content-around text-center">
@@ -1115,26 +1078,30 @@ index 0000000..9e9e8ff
 +  <div class="box mb-2 text-left proof">
 +    <div class="d-flex align-items-center flex-wrap justify-content-between">
 +      <a [routerLink]="['/tx', proof.txid]" [queryParams]="{mode:'details', sigs:'all'}" [fragment]="'vin=' + proof.input">Input #{{ proof.input }}</a>
-+      <span class="small">{{ proof.type === 'triple' ? 'All three signatures are required' : 'One path revealed' }}</span>
++      <span class="small">{{ proof.title }}</span>
 +    </div>
 +    <app-taproot-address-scripts [waystoneProof]="proof"></app-taproot-address-scripts>
-+    <div class="small mb-2">
-+      @if (proof.type === 'triple') {
-+        One script requires secp256k1, P-521 and stateless SHRINCS together.
-+      } @else {
-+        P-521 was used. Only the hash of the other path is known.
-+      }
-+      The network node checks the signatures.
-+    </div>
++    <div class="small mb-2">{{ proof.text }}</div>
 +    <details>
 +      <summary class="small">Script details</summary>
 +      <table class="table table-borderless table-striped mt-2 mb-0 small">
 +        <tbody>
 +          <tr><td>Merkle root</td><td class="hash">{{ proof.root }} <app-clipboard [text]="proof.root"></app-clipboard></td></tr>
-+          <tr><td>Leaf hash · 0xc2</td><td class="hash">{{ proof.leaf }} <app-clipboard [text]="proof.leaf"></app-clipboard></td></tr>
-+          @if (proof.sibling) { <tr><td>Sibling hash</td><td class="hash">{{ proof.sibling }}</td></tr> }
-+          @if (proof.type === 'triple') {
-+            <tr><td>Signature field</td><td>5,973 bytes · secp256k1 (64), P-521 (131), SHRINCS (5,777), SIGHASH_ALL (1)</td></tr>
++          <tr><td>Leaf hash</td><td class="hash">{{ proof.leaf }} <app-clipboard [text]="proof.leaf"></app-clipboard></td></tr>
++          <tr><td>Control block</td><td>{{ proof.controlBytes | number }} {{ proof.controlBytes === 1 ? 'byte' : 'bytes' }} · leaf version {{ hexByte(proof.version) }} · {{ proof.path.length }} Merkle path {{ proof.path.length === 1 ? 'hash' : 'hashes' }}</td></tr>
++          @for (step of proof.path; track $index) { <tr class="path"><td>Path #{{ $index + 1 }}</td><td class="hash">{{ step }}</td></tr> }
++          <tr><td>Leaf script</td><td class="hash">{{ proof.script.length / 2 | number }} bytes · {{ cut(proof.script) }} <app-clipboard [text]="proof.script"></app-clipboard></td></tr>
++          @if (proof.annex) { <tr class="annex"><td>Annex</td><td class="hash">{{ proof.annex.length / 2 | number }} bytes · {{ cut(proof.annex) }} <app-clipboard [text]="proof.annex"></app-clipboard></td></tr> }
++          @for (check of proof.checks || []; track $index) {
++            <tr class="key"><td>Key type</td><td>{{ hexByte(check.keyType) }} · {{ check.name }}</td></tr>
++            <tr><td>Signature</td><td>@if (check.signed) {
++              {{ check.bytes | number }} bytes @if (check.known) { · {{ check.hashTypeLabel }} ({{ hexByte(check.hashType) }}) }
++            } @else { None }</td></tr>
++            @if (check.signed) {
++              @for (part of check.parts; track part.name) {
++                <tr class="part"><td>{{ part.name }}</td><td class="hash">{{ part.bytes | number }} bytes{{ part.mode ? ' · ' + part.mode : '' }} · {{ cut(part.signature) }} <app-clipboard [text]="part.signature"></app-clipboard></td></tr>
++              }
++            }
 +          }
 +          <tr><td>Transaction</td><td class="hash"><a [routerLink]="['/tx', proof.txid]">{{ proof.txid }}</a></td></tr>
 +        </tbody>
@@ -1166,13 +1133,14 @@ index 0000000..a259a30
 +}
 diff --git a/frontend/src/app/shared/waystone/overview.component.ts b/frontend/src/app/shared/waystone/overview.component.ts
 new file mode 100644
-index 0000000..fe34030
+index 0000000..bbacec8
 --- /dev/null
 +++ b/frontend/src/app/shared/waystone/overview.component.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,36 @@
 +import { Component, Input, OnChanges, TemplateRef, ViewChild } from '@angular/core';
 +import type { Transaction, Utxo } from '@interfaces/electrs.interface';
 +import { flow, walletHistory } from './model';
++import { hexByte } from './wayscript';
 +
 +@Component({
 +  selector: 'app-waystone-overview',
@@ -1192,6 +1160,7 @@ index 0000000..fe34030
 +  @Input() count = 0;
 +  transfer: ReturnType<typeof flow>;
 +  history: ReturnType<typeof walletHistory>;
++  readonly hexByte = hexByte;
 +  expanded = false;
 +  allProofs = false;
 +
@@ -1202,6 +1171,7 @@ index 0000000..fe34030
 +  }
 +
 +  short(value: string): string { return value.slice(0, 8) + '…' + value.slice(-4); }
++  cut(hex: string): string { return hex.length > 80 ? hex.slice(0, 32) + '…' + hex.slice(-32) : hex; }
 +}
 diff --git a/frontend/src/app/shared/waystone/search.ts b/frontend/src/app/shared/waystone/search.ts
 new file mode 100644
@@ -1285,4 +1255,268 @@ index 0000000..be2857e
 +      .slice(0, 8).map(address);
 +    return options.length ? { options } : empty;
 +  }), catchError(() => of(failure)));
++}
+diff --git a/frontend/src/app/shared/waystone/wayscript.ts b/frontend/src/app/shared/waystone/wayscript.ts
+new file mode 100644
+index 0000000..4aceabe
+--- /dev/null
++++ b/frontend/src/app/shared/waystone/wayscript.ts
+@@ -0,0 +1,258 @@
++/*
++ * waystone.info: how the explorer reads a spend of a P2MR output (witness version 2, `OP_2 OP_PUSHBYTES_32 <root>`)
++ * under the published BIP drafts "Waystone" and "Wayscript". The drafts are no active Bitcoin consensus; only the DFX
++ * test network enforces them. The explorer proves that the output commits to the revealed leaf (Merkle path) and splits
++ * keys and signatures by their fixed sizes. It verifies no signature: the network node does.
++ *
++ *   witness        = stack elements || leaf script || control block [|| annex, first byte 0x50]
++ *   control block  = leaf version (the whole first byte, no parity bit) || 32 bytes for each Merkle path step
++ *   public key     = key type t || secp256k1 (32, bit 0x01) || secp521r1 (66, bit 0x02) || SHRINCS (48, bit 0x40)
++ *   signature      = secp256k1 (64) || secp521r1 (131) || SHRINCS (the remainder) || hash type
++ */
++import type { Vin } from '@interfaces/electrs.interface';
++import type { SigInfo, SighashValue } from '../transaction.utils';
++import { computeLeafHash, computeMerkleRoot, SighashLabels } from '../transaction.utils';
++
++export const WAYSCRIPT_LEAF_VERSION = 0xc2;
++const KEY_TYPES = [0x01, 0x02, 0x03, 0x40, 0x41, 0x42, 0x43];
++const HASH_TYPES = [0x01, 0x02, 0x03, 0x81, 0x82, 0x83];
++const RECOMMENDED_BITS = 0x42;
++const SCHEMES = [
++  { bit: 0x01, name: 'secp256k1', keyBytes: 32, signatureBytes: 64 },
++  { bit: 0x02, name: 'secp521r1', keyBytes: 66, signatureBytes: 131 },
++  { bit: 0x40, name: 'SHRINCS', keyBytes: 48, signatureBytes: 0 },
++];
++const STATELESS_SHRINCS_BYTES = 5777;
++const MAX_PATH = 128;
++
++export interface SignaturePart {
++  name: string;
++  key: string;
++  // Empty for a key that did not sign
++  signature: string;
++  bytes: number;
++  mode?: string;
++}
++export interface KeyCheck {
++  keyType: number;
++  known: boolean;
++  signed: boolean;
++  name: string;
++  parts: SignaturePart[];
++  signature: string;
++  bytes: number;
++  hashType?: number;
++  hashTypeLabel?: string;
++}
++export interface RevealedLeaf {
++  root: string;
++  leaf: string;
++  version: number;
++  controlBytes: number;
++  path: string[];
++  script: string;
++  annex?: string;
++  // null: an undefined leaf version, whose script does not run, or a script the explorer does not decode
++  checks: KeyCheck[] | null;
++  // How many of the checks must hold
++  required: number;
++}
++export interface P2mrInput {
++  kind: 'signed' | 'unsigned' | 'unknown-key' | 'undefined-leaf' | 'unrecognized';
++  signatures: SigInfo[];
++  leaf?: RevealedLeaf;
++}
++
++export const hexByte = (value: number): string => '0x' + value.toString(16).padStart(2, '0');
++const byteAt = (hex: string, index: number): number => parseInt(hex.slice(index * 2, index * 2 + 2), 16);
++
++// 'stateless', 'stateful, depth n', or null when the length does not fit the indicator byte (BIP 363).
++export function shrincsMode(signature: string): string | null {
++  const bytes = signature.length / 2;
++  if (!bytes) { return null; }
++  const indicator = byteAt(signature, 0);
++  if (indicator === 0xff) { return bytes === STATELESS_SHRINCS_BYTES ? 'stateless' : null; }
++  const depth = 0xff - indicator;
++  const expected = 1 + 16 + Math.ceil(Math.min(depth, 32) / 8) + 2 + 512 + 16 * depth;
++  return bytes === expected ? `stateful, depth ${depth}` : null;
++}
++
++// One key with the signature checked against it; null for a check that every node refuses because of its encoding.
++export function readCheck(key: string, signature: string): KeyCheck | null {
++  if (!key) { return null; }
++  const keyType = byteAt(key, 0);
++  const signed = !!signature;
++  const check = { keyType, signed, signature, bytes: signature.length / 2 };
++  if (!KEY_TYPES.includes(keyType)) {
++    return { ...check, known: false, name: 'unknown key type', parts: [] };
++  }
++  const schemes = SCHEMES.filter(scheme => keyType & scheme.bit);
++  if (key.length !== 2 * schemes.reduce((sum, scheme) => sum + scheme.keyBytes, 1)) { return null; }
++  const hashType = signed ? byteAt(signature, check.bytes - 1) : undefined;
++  if (signed && !HASH_TYPES.includes(hashType)) { return null; }
++  const body = signature.slice(0, -2);
++  const parts: SignaturePart[] = [];
++  let keyAt = 2;
++  let at = 0;
++  for (const { name, keyBytes, signatureBytes } of schemes) {
++    const part = signatureBytes ? body.slice(at, at + 2 * signatureBytes) : body.slice(at);
++    const mode = signed && !signatureBytes ? shrincsMode(part) : undefined;
++    if (signed && (signatureBytes ? part.length !== 2 * signatureBytes : !mode)) { return null; }
++    parts.push({ name, key: key.slice(keyAt, keyAt + 2 * keyBytes), signature: part, bytes: part.length / 2, mode });
++    keyAt += 2 * keyBytes;
++    at += part.length;
++  }
++  if (at !== body.length) { return null; }
++  return {
++    ...check, known: true, name: schemes.map(scheme => scheme.name).join(' + '), parts, hashType,
++    hashTypeLabel: SighashLabels[hashType],
++  };
++}
++
++// The script as one letter for each opcode (K: a push) with the pushed data; null for a truncated push.
++function tokenize(script: string): { shape: string, pushes: string[] } | null {
++  // CHECKSIG, CHECKSIGVERIFY, CHECKSIGADD, NUMEQUAL, GREATERTHANOREQUAL, CLTV, CSV, DROP
++  const letters: Record<number, string> = {
++    0xac: 'C', 0xad: 'V', 0xba: 'A', 0x9c: '=', 0xa2: '=', 0xb1: 'T', 0xb2: 'T', 0x75: 'D',
++  };
++  const total = script.length / 2;
++  const pushes: string[] = [];
++  let shape = '';
++  let at = 0;
++  while (at < total) {
++    const op = byteAt(script, at++);
++    if (op > 0x4e) {
++      const small = op >= 0x51 && op <= 0x60;
++      shape += small ? 'K' : letters[op] || 'x';
++      pushes.push(small ? (op - 0x50).toString(16).padStart(2, '0') : '');
++      continue;
++    }
++    let size = op;
++    if (op >= 0x4c) {
++      const width = 1 << (op - 0x4c);
++      if (at + width > total) { return null; }
++      size = 0;
++      for (let i = width - 1; i >= 0; i--) { size = size * 256 + byteAt(script, at + i); }
++      at += width;
++    }
++    if (at + size > total) { return null; }
++    pushes.push(script.slice(at * 2, (at + size) * 2));
++    shape += 'K';
++    at += size;
++  }
++  return { shape, pushes };
++}
++
++/*
++ * The keys a script checks in a fixed order, the first one against the top stack element: `<key> CHECKSIG`, chains of
++ * CHECKSIGVERIFY, `<key> CHECKSIG <key> CHECKSIGADD … <n> NUMEQUAL` (or GREATERTHANOREQUAL), each also with time locks.
++ * null for every other script.
++ */
++function checkedKeys(script: string): { keys: string[], required: number } | null {
++  const tokens = tokenize(script);
++  if (!tokens || !/^(?:KTD|KV)*(?:KC|KT|KC(?:KA)+K=)$/.test(tokens.shape)) { return null; }
++  const { shape, pushes } = tokens;
++  const keys = pushes.filter((_, i) => 'CVA'.includes(shape[i + 1] || 'x') && shape[i] === 'K');
++  if (!shape.endsWith('=')) { return keys.length ? { keys, required: keys.length } : null; }
++  const counted = shape.replace(/^(?:KTD|KV)*/, '').length / 2 - 1;
++  const threshold = pushes[pushes.length - 2];
++  const needed = threshold.length === 2 ? byteAt(threshold, 0) : 0;
++  return needed >= 1 && needed <= counted ? { keys, required: keys.length - counted + needed } : null;
++}
++
++const unrecognized = (leaf?: RevealedLeaf): P2mrInput => ({ kind: 'unrecognized', signatures: [], leaf });
++
++// The reading of an input that spends a P2MR output; null for an input that spends anything else.
++export function parseP2mrInput(vin: Vin): P2mrInput | null {
++  const scriptpubkey = vin?.prevout?.scriptpubkey;
++  if (typeof scriptpubkey !== 'string' || !/^5220[0-9a-f]{64}$/.test(scriptpubkey)) { return null; }
++  if (!vin.witness?.length) { return { kind: 'unsigned', signatures: [] }; }
++  if (!vin.witness.every(item => typeof item === 'string' && /^(?:[0-9a-f]{2})*$/.test(item))) { return unrecognized(); }
++  const stack = [...vin.witness];
++  const annex = stack.length >= 2 && stack[stack.length - 1].startsWith('50') ? stack.pop() : undefined;
++  if (stack.length < 2) { return unrecognized(); }
++  const control = stack.pop();
++  const script = stack.pop();
++  const steps = (control.length - 2) / 64;
++  if (!Number.isInteger(steps) || steps < 0 || steps > MAX_PATH) { return unrecognized(); }
++  const version = byteAt(control, 0);
++  const path = Array.from({ length: steps }, (_, i) => control.slice(2 + 64 * i, 66 + 64 * i));
++  const root = scriptpubkey.slice(4);
++  if (computeMerkleRoot(script, version, path) !== root) { return unrecognized(); }
++  const leaf: RevealedLeaf = {
++    root, leaf: computeLeafHash(script, version), version, controlBytes: control.length / 2, path, script, annex,
++    checks: null, required: 0,
++  };
++  if (version !== WAYSCRIPT_LEAF_VERSION) { return { kind: 'undefined-leaf', signatures: [], leaf }; }
++  const rule = checkedKeys(script);
++  if (!rule || rule.keys.length !== stack.length) { return unrecognized(leaf); }
++  const checks = rule.keys.map((key, i) => readCheck(key, stack[stack.length - 1 - i]));
++  if (checks.includes(null)) { return unrecognized(leaf); }
++  leaf.checks = checks;
++  leaf.required = rule.required;
++  const signatures = checks.filter(check => check.known && check.signed).map(check => ({
++    signature: check.signature, sighash: check.hashType as SighashValue, label: signatureLabel(check),
++  }));
++  const kind = signatures.length ? 'signed' : checks.some(check => check.signed) ? 'unknown-key' : 'unsigned';
++  return { kind, signatures, leaf };
++}
++
++function signatureLabel(check: KeyCheck): string {
++  const names = check.parts.map(part => part.mode ? `${part.name} ${part.mode}` : part.name).join(' + ');
++  return `${check.hashTypeLabel} (Wayscript ${hexByte(check.keyType)}: ${names}; not verified by the explorer)`;
++}
++
++// Why the signature column can show neither a signature nor "unsigned" for an input; null when it can.
++export function inputSignatureNote(vin: Vin): string | null {
++  const input = parseP2mrInput(vin);
++  switch (input?.kind) {
++    case 'undefined-leaf':
++      return `undefined leaf version ${hexByte(input.leaf.version)}: the script does not run`;
++    case 'unknown-key':
++      return `unknown key type ${hexByte(input.leaf.checks.find(check => check.signed).keyType)}: every non-empty signature succeeds`;
++    case 'unrecognized':
++      return 'unrecognized signature';
++    default:
++      return null;
++  }
++}
++
++// What the revealed leaf requires, in words.
++export function describeLeaf(leaf: RevealedLeaf): { title: string, text: string } {
++  const { version, checks, required } = leaf;
++  if (version !== WAYSCRIPT_LEAF_VERSION) {
++    return {
++      title: `Undefined leaf version ${hexByte(version)}`,
++      text: 'No rule is defined for this leaf version. The spend succeeds once the Merkle path is proven; the script does not run.',
++    };
++  }
++  if (!checks) {
++    return { title: 'Script revealed', text: 'The explorer cannot read this script with these stack elements. The network node runs it.' };
++  }
++  const unknown = checks.filter(check => !check.known);
++  const [first] = checks;
++  const parts = first.parts.length;
++  let title: string;
++  let text: string;
++  if (checks.length > 1) {
++    title = required === checks.length ? `All ${required} keys must sign` : `${required} of ${checks.length} keys must sign`;
++    text = `Key types: ${checks.map(check => hexByte(check.keyType)).join(', ')}.`;
++  } else if (unknown.length) {
++    title = `Unknown key type ${hexByte(first.keyType)}`;
++    text = '';
++  } else {
++    title = parts > 1 ? `All ${parts} signatures are required` : 'One signature is required';
++    text = `One key of type ${hexByte(first.keyType)} requires ${first.name.replace(/ \+ (?=[^+]*$)/, ' and ').replace(/ \+ /g, ', ')}${parts > 1 ? ' together' : ''}.`;
++  }
++  if (unknown.length) {
++    text += ' No rule is defined for an unknown key type; every non-empty signature succeeds.';
++  }
++  if (unknown.length < checks.length) {
++    text += ' The network node checks the signatures.';
++  }
++  const strong = checks.filter(check => check.known && check.keyType & RECOMMENDED_BITS).length;
++  if (checks.length - strong >= required) {
++    text += ' The drafts recommend that every spending path requires at least one secp521r1 or SHRINCS signature; this path does not.';
++  }
++  return { title, text: text.trim() };
 +}

@@ -218,7 +218,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /start_service status "\$\{SITE_USER\}"/);
 });
 
-test('explorer: branding by configuration, a minimal patch, Waystone v2 signatures, no statistics, no upstream services', () => {
+test('explorer: branding by configuration, a minimal patch, P2MR inputs, no statistics, no upstream services', () => {
   const explorer = (name) => readFileSync(file(`../../explorer/${name}`), 'utf8');
   const config = JSON.parse(explorer('mempool-frontend-config.json'));
   assert.equal(config.CUSTOMIZATION, 'waystone-customize.json');
@@ -262,21 +262,19 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
       'frontend/src/app/shared/waystone/overview.component.scss',
       'frontend/src/app/shared/waystone/overview.component.ts',
       'frontend/src/app/shared/waystone/search.ts',
+      'frontend/src/app/shared/waystone/wayscript.ts',
     ],
   );
   assert.match(patch, /^\+ {4}this\.server\.listen\(config\.MEMPOOL\.HTTP_PORT, '127\.0\.0\.1'/m);
   assert.match(patch, /GNU AGPL v3[\s\S]*9b75f724f8002fdb78d6e6e5ba004cc75b06bf51/);
-  // The signature column of Waystone v2 inputs (../explorer/test/run.sh tests it on the patched source): a P2MR
-  // witness is read only through the exact encoding and the upstream leaf commitment, never as a blanket "signed".
-  assert.match(patch, /^\+export function parseWaystoneV2Input\(vin: Vin\): WaystoneV2Input \| null \{$/m);
+  // The reading of P2MR inputs (../explorer/test/run.sh tests it on the patched source): a witness is read only after
+  // the output is proven to commit to its leaf, and no label claims a verified signature.
+  assert.match(patch, /^\+export function parseP2mrInput\(vin: Vin\): P2mrInput \| null \{$/m);
   assert.match(
     patch,
-    /^\+ {4}\|\| computeLeafHash\(script, WAYSTONE_V2_LEAF_VERSION\) !== scriptpubkey\.slice\(4\)\) \{$/m,
+    /^\+ {2}if \(computeMerkleRoot\(script, version, path\) !== root\) \{ return unrecognized\(\); \}$/m,
   );
-  assert.match(
-    patch,
-    /^\+export const WAYSTONE_V2_SIGNATURE_LABEL = 'SIGHASH_ALL \(Waystone v2: [^']*not verified by the explorer\)';$/m,
-  );
+  assert.match(patch, /^\+ {2}return `[^`]*not verified by the explorer\)`;$/m);
   assert.doesNotMatch(
     patch,
     /^-.*(?:sighash: decodeSighashFlag|case 'v1_p2tr'|case 'v0_p2wpkh')/m,

@@ -41,6 +41,7 @@ globals='globalThis.window = {}; globalThis.$localize = (s, ...v) => String.raw(
 cat >"${app}/shared/waystone-test.ts" <<'EXPORTS'
 export * from './transaction.utils';
 export * from './waystone/model';
+export * from './waystone/wayscript';
 export * from './waystone/search';
 export { firstValueFrom, of, throwError } from 'rxjs';
 EXPORTS
