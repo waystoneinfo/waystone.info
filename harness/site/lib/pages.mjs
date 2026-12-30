@@ -235,8 +235,9 @@ cmake -B build -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BEN
   -DBUILD_KERNEL_LIB=OFF
 cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli`)}
 <p>Build packages (Ubuntu): ${code('build-essential cmake pkgconf python3 libevent-dev libboost-dev libssl-dev')}.
-The same steps build on x86-64 and arm64 (aarch64) Linux. The patch carries SHRINCS (shrincs-c, MIT, C99) under
-${code('src/crypto/shrincs/')} and compiles it with the C compiler of ${code('build-essential')}; nothing is
+The same steps build on x86-64 and arm64 (aarch64) Linux. One file needs about 2.1 GB of memory: with less, add swap and
+build with ${code('-j1')}. The patch carries SHRINCS (shrincs-c, MIT, C99) under
+${code('src/waystone/shrincs/')} and compiles it with the C compiler of ${code('build-essential')}; nothing is
 downloaded during the build.</p>
 <h2>Run and connect</h2>
 ${pre(`mkdir -p $HOME/.waystone-v${RULES_VERSION}
@@ -281,7 +282,7 @@ used; ${SITE_NAME} is not affiliated with or endorsed by Mempool Space K.K.</p>
 (${code(core.patch)}, SHA-256 ${code(v.corePatchSha256)}). The patch includes SHRINCS from
 <a href="https://github.com/21Fruits/shrincs-c">21Fruits/shrincs-c</a> at commit
 ${code('34992dc17533c29c7f61d58eebd37ee740e4ab3a')}, unmodified, MIT License, Copyright (c) 2026 21 Fruits (its
-${code('LICENSE')} is part of the patch, in ${code('src/crypto/shrincs/')}).</p>
+${code('LICENSE')} is part of the patch, in ${code('src/waystone/shrincs/')}).</p>
 <h2>Site, block producer, status (MIT)</h2>
 <p>${code(repository.path)} in <a href="${esc(sourceUrl)}">${esc(repository.name)}</a> (${code(v.sourceRef)}),
 MIT License, Copyright (c) DFX. They use @noble/curves and @noble/hashes (MIT). nginx (BSD-2-Clause) serves the

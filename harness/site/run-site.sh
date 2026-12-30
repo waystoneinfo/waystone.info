@@ -24,8 +24,7 @@
 # has none. Per user and address family an owner rule rejects every packet that does not use the loopback interface
 # and one rejects DNS (port 53, also over lo); `smoke` asserts that their counters stay 0. Every listener is on
 # 127.0.0.1. No DNS name, no public address, no secret of anyone.
-# Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git, the root `npm ci` of the repository and
-# the installed @dfx.swiss/waystone (`npm ci`).
+# Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git and the root `npm ci` of the repository.
 set -euo pipefail
 
 if [[ "${WAYSTONE_HARNESS:-}" != "1" ]]; then

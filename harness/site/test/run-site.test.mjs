@@ -3,7 +3,7 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -289,6 +289,27 @@ test('explorer: branding by configuration, a minimal patch, P2MR inputs, no stat
   );
   assert.match(SITE, /rm -rf "\$\{EXPLORER_ROOT\}\/resources\/favicons"/);
   assert.match(SITE, /node "\$\{APP\}\/site\/bin\/site\.mjs" brand/);
+});
+
+test('the rollout runbook names the hashes of the two patches and the network', (t) => {
+  // A copy of the harness in another repository has no runbook.
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  for (const path of [
+    'harness/regtest-node/waystone-experimental-v31.3.patch',
+    'harness/explorer/waystone-branding-v3.3.2.patch',
+  ]) {
+    const hash = createHash('sha256')
+      .update(readFileSync(file(`../../../${path}`)))
+      .digest('hex');
+    const row = text.split('\n').find((line) => line.startsWith('|') && line.includes(`\`${path}\``));
+    assert.ok(row?.includes(`\`${hash}\``), `${path} has the hash ${hash}`);
+  }
+  assert.ok(text.includes(SOURCES.core.sha256) && text.includes(GENESIS_HASH));
 });
 
 test('memory-safe builds: sequential, cached, one Angular worker, a RAM-sized heap, few cargo jobs, swap on small VMs', () => {

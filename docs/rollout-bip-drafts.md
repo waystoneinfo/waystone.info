@@ -23,11 +23,19 @@ wallet-api looks for a field the new node no longer reports and is unavailable a
 | --- | --- | --- |
 | This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
 | Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
-| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `NODE_PATCH_SHA256_PENDING` | `sha256sum` |
-| SHRINCS files inside the node patch | listed in `harness/regtest-node/README.md`; covered by the hash of the node patch | the same |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `d5afd07233789e5da0595e9fa55b1780de85adb74be762f18597ce6e0ee74202` | `sha256sum` |
+| SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
 | Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `da22ec367e077342dc785ebefc99ed5e372d44a83eb6587eb5d4f4633af2e600` | `sha256sum` |
 | mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |
 | electrs v3.3.0 (unchanged) | commit `141215c349d5cfbabf8f2b925f3dcea59fed0510` | `run-site.sh` refuses any other |
+
+| SHRINCS file | SHA-256 |
+| --- | --- |
+| `LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
+| `sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
+| `sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |
+| `shrincs.c` | `7c3386c242922196e376435c30366aed97676f3bbc6129cfb7260eb4396bce91` |
+| `shrincs.h` | `64a1f919ce0c40412b83c955639f21f92da813cfecf5fcab94ed39e7c6b6a1f3` |
 
 The network they make:
 
@@ -265,5 +273,6 @@ Possible at every point, because sections 4 to 8 changed nothing of the old inst
 4. wallet-api of generation 3 answers "unavailable" on the old node and changes nothing. To use the old chain again,
    wallet-api and the app go back to their former releases as well.
 
-Never start the new node on the old data directory or the old node on the new one. The new node refuses a directory of
-another chain, also with `-reindex`; the old one has no such check.
+Never start the new node on the old data directory or the old node on the new one. The new node marks its directory with
+the file `regtest/waystone_rules_version` and refuses a directory that holds a chain without it, or with another version
+in it, before it writes anything, also with `-reindex`. The old node has no such check.

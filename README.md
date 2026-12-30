@@ -8,7 +8,7 @@ This repository contains the public website, the explorer changes, the patch of 
 
 ## Development
 
-Use Node.js 24, Git and a disposable Linux machine for the build. Run `npm ci`, then `npm test` for the site and `npm run test:explorer` for the patched TypeScript and public fixtures. `npm run test:browser` builds the Angular frontend and exercises it in Chromium. The browser tests use local responses. They never broadcast transactions. Source and dependency downloads require network access.
+Use Node.js 24, Git and a disposable Linux machine for the build. Run `npm ci`, then `npm test` for the site and `npm run test:explorer` for the patched TypeScript. `npm run test:browser` builds the Angular frontend and exercises it in Chromium. The browser tests use local responses. They never broadcast transactions. Source and dependency downloads require network access.
 
 For a local network follow the [site guide](harness/site/README.md). The [node scenario](harness/regtest-node/README.md) is optional. Keep administrative interfaces private. The site has no faucet. The DFX wallet can give test coins to signed-in accounts under its own limits.
 

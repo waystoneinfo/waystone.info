@@ -49,7 +49,8 @@ upstream reads them.
 `transaction.utils.ts` and `waystone/` with the frontend's locked esbuild and `@noble/secp256k1`, and runs
 `test/*.test.mjs` on it. The transactions come from `test/spends.mjs`, which builds them from the encoding rules of the
 drafts, independent of the patch: scripts, commitments, addresses and sizes are real, keys and signatures are filler
-bytes, because the explorer verifies none. Needs Node.js 22 or later, git and network access to GitHub and npm.
+bytes, because the explorer verifies none. The known-answer files of `../fixtures`, which the node of `../regtest-node`
+judges, are read as well: the explorer has to agree wherever the witness and the spent output alone decide. Needs Node.js 22 or later, git and network access to GitHub and npm.
 
 `test/render.sh` renders the patch: it builds the patched frontend as `../site/run-site.sh` does and runs
 `test/render.e2e.mjs` in Chromium (Playwright 1.65.1) at 390 and 1280 px, in the default mode and with `?sigs=all`,

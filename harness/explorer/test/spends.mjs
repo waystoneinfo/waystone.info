@@ -91,6 +91,44 @@ export function wayscriptSignature(type, { label = 'signature', hashType = 1, de
 export const push = (data) => (data.length / 2 < 0x4c ? '' : '4c') + byte(data.length / 2) + data;
 export const checksig = (key) => `${push(key)}ac`;
 
+/** The witness of every input of the serialized transaction `raw` (hex), as lists of hex elements. */
+export function witnessesOf(raw) {
+  const b = hex(raw);
+  let at = 4;
+  const size = () => {
+    const first = b[at++];
+    if (first < 0xfd) return first;
+    const width = { 0xfd: 2, 0xfe: 4 }[first];
+    at += width;
+    return b.readUIntLE(at - width, width);
+  };
+  const skip = (bytes) => (at += bytes);
+  const list = (read) => Array.from({ length: size() }, read);
+  const segwit = b[at] === 0;
+  if (segwit) skip(2);
+  const inputs = list(() => {
+    skip(36);
+    const script = size();
+    skip(script + 4);
+  });
+  list(() => {
+    skip(8);
+    const script = size();
+    skip(script);
+  });
+  const witnesses = inputs.map(() =>
+    segwit
+      ? list(() => {
+          const bytes = size();
+          skip(bytes);
+          return b.subarray(at - bytes, at).toString('hex');
+        })
+      : [],
+  );
+  if (at + 4 !== b.length) throw new Error('the transaction does not end with its lock time');
+  return witnesses;
+}
+
 /** An esplora input that spends `scriptpubkey` with `witness`. */
 export function input(scriptpubkey, witness, { type = 'unknown', value = 10000, label = 'coin' } = {}) {
   const p2mr = /^5220[0-9a-f]{64}$/.test(scriptpubkey);

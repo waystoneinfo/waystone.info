@@ -1,6 +1,7 @@
 // The signature column of the explorer for P2MR inputs under the BIP drafts, on the patched upstream source (test/run.sh
 // builds the bundle WAYSTONE_EXPLORER_UTILS of frontend/src/app/shared/transaction.utils.ts and names the patched checkout
-// WAYSTONE_EXPLORER_SRC). The spends come from spends.mjs. No key is used; nothing is signed or sent.
+// WAYSTONE_EXPLORER_SRC). The spends come from spends.mjs and from the
+// known-answer files of ../../fixtures, which the node of ../../regtest-node judges. No key is used; nothing is signed or sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import {
   statefulBytes,
   wayscriptKey,
   wayscriptSignature,
+  witnessesOf,
 } from './spends.mjs';
 
 const UTILS = process.env.WAYSTONE_EXPLORER_UTILS;
@@ -444,6 +446,110 @@ test('default mode: only transactions whose every input is proven unsigned count
   for (const [name, [vins, expected]] of Object.entries(cases)) {
     assert.equal(allInputsUnsigned(...read(vins)), expected, name);
   }
+});
+
+const fixture = (name) => JSON.parse(readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8'));
+
+test('known-answer cases of the node: the explorer agrees wherever the witness and the output alone decide', () => {
+  const { cases } = fixture('wayscript-cases.json');
+  const read = { outputs: 0, commitment: 0, encoding: 0, types: 0, unknown: 0, leaves: 0, thresholds: 0 };
+  for (const c of cases) {
+    const witnesses = witnessesOf(c.tx);
+    assert.equal(witnesses.length, c.prevouts.length, c.id);
+    const vins = c.prevouts.map((prevout, i) => input(prevout.scriptPubKey, witnesses[i]));
+    // Outputs that only look like P2MR carry no Wayscript rule.
+    for (const [i, prevout] of c.prevouts.entries()) {
+      if (/^5220.{64}$/.test(prevout.scriptPubKey)) continue;
+      read.outputs++;
+      assert.equal(parseP2mrInput(vins[i]), null, `${c.id}, input ${i}`);
+    }
+    const vin = vins[c.input];
+    const parsed = parseP2mrInput(vin);
+    if (['program_mismatch', 'control_size'].includes(c.expect)) {
+      read.commitment++;
+      assertUnrecognized(vin, c.id);
+      assert.equal(parsed.leaf, undefined, c.id);
+    } else if (c.expect === 'witness_empty') {
+      assert.equal(parsed.kind, 'unsigned', c.id);
+    } else if (['key_data_size', 'sig_size', 'pubkey_empty', 'hash_type'].includes(c.expect)) {
+      // SIGHASH_SINGLE without an output of the same index is a valid encoding; only the node sees the outputs.
+      if (c.id.endsWith('-no-output')) {
+        assert.equal(parsed.kind, 'signed', c.id);
+      } else {
+        read.encoding++;
+        assertUnrecognized(vin, c.id);
+      }
+    }
+    if (c.expect !== 'valid') continue;
+    const type = /^type-([0-9a-f]{2})(-stateless)?$/.exec(c.id);
+    if (type) {
+      read.types++;
+      const keyType = parseInt(type[1], 16);
+      assert.equal(parsed.kind, 'signed', c.id);
+      const [check] = parsed.leaf.checks;
+      assert.equal(check.keyType, keyType, c.id);
+      assert.deepEqual(check.parts.map((part) => part.name), COMPONENTS[keyType], c.id);
+      if (type[2]) assert.equal(check.parts.at(-1).mode, 'stateless', c.id);
+    }
+    if (/^unknown-type-(?:[0-9a-f]{2}|key-only)$/.test(c.id)) {
+      read.unknown++;
+      assert.equal(parsed.kind, 'unknown-key', c.id);
+    }
+    if (c.group === 'leaf versions') {
+      read.leaves++;
+      assert.equal(parsed.kind, 'undefined-leaf', c.id);
+    }
+    const threshold = /^threshold-(\d)(\d)$/.exec(c.id);
+    if (threshold) {
+      read.thresholds++;
+      const signing = [1, 2, 3].map((key) => threshold.slice(1).map(Number).includes(key));
+      assert.equal(parsed.kind, 'signed', c.id);
+      assert.deepEqual(parsed.leaf.checks.map((check) => check.signed), signing, c.id);
+      assert.equal(parsed.leaf.required, 2, c.id);
+    }
+  }
+  // The file has every kind of case this test reads.
+  assert.ok(Object.values(read).every((count) => count > 0), JSON.stringify(read));
+  assert.ok(read.types >= TYPES.length, `${read.types} key types`);
+});
+
+test('known-answer spends of the wallet: signed with key type 0x43 on every input, changed witnesses as the bytes say', () => {
+  const { spends, negatives } = fixture('spends.json');
+  assert.deepEqual(spends.map((spend) => spend.inputs), [1, 2, 8]);
+  for (const spend of spends) {
+    const witnesses = witnessesOf(spend.signedTx);
+    assert.equal(witnesses.length, spend.inputs);
+    for (const [i, witness] of witnesses.entries()) {
+      const { kind, leaf } = parseP2mrInput(input(spend.prevouts[i].scriptPubKey, witness));
+      assert.equal(kind, 'signed', `${spend.inputs} inputs, input ${i}`);
+      assert.equal(leaf.checks[0].keyType, 0x43);
+      assert.deepEqual(leaf.checks[0].parts.map((part) => part.bytes), [64, 131, 5777]);
+    }
+  }
+  // The explorer verifies no signature: one that only the mathematics refuses reads as signed (and "not verified").
+  const kinds = {
+    'secp256k1 signature tampered': 'signed',
+    'secp521r1 signature tampered': 'signed',
+    'SHRINCS signature tampered': 'signed',
+    'SHRINCS indicator byte not stateless': 'unrecognized',
+    'hash type 0x00': 'unrecognized',
+    'hash type SIGHASH_ALL|ANYONECANPAY (0x81), signed as 0x01': 'signed',
+    'signature one byte short': 'unrecognized',
+    'signature one byte long': 'unrecognized',
+    'secp256k1 signature only': 'unrecognized',
+    'secp256k1 and secp521r1 signatures only': 'unrecognized',
+    'empty signature': 'unsigned',
+    'annex added': 'signed',
+    'control byte 0xc3': 'unrecognized',
+    'Merkle path added': 'unrecognized',
+    'another script': 'unrecognized',
+    'no witness': 'unsigned',
+  };
+  const [{ prevouts }] = spends;
+  assert.deepEqual(
+    Object.fromEntries(negatives.map(({ name, witness }) => [name, kindOf(input(prevouts[0].scriptPubKey, witness))])),
+    kinds,
+  );
 });
 
 test('the patched transaction list: notes before unsigned, labels as tooltips, no input with a note counts as unsigned', () => {
