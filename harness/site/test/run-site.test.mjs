@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url';
 import {
   CLOSED_PATHS,
   FUNDING_PATHS,
+  GENESIS_HASH,
   NODE_FLAGS,
   PEER_FLAGS,
   PORTS,
   RPC_WHITELIST,
+  RULES_VERSION,
   SERVICE_USERS,
   SOURCES,
 } from '../lib/network.mjs';
@@ -48,6 +50,8 @@ test('ports and pins of run-site.sh agree with lib/network.mjs', () => {
   assert.equal(variable('ELECTRS_TAG'), SOURCES.electrs.tag);
   assert.equal(variable('ELECTRS_COMMIT'), SOURCES.electrs.commit);
   assert.equal(variable('CORE_VERSION'), SOURCES.core.version);
+  assert.equal(variable('GENESIS_HASH'), GENESIS_HASH);
+  assert.equal(Number(variable('RULES_VERSION')), RULES_VERSION);
   assert.match(NODE, new RegExp(`TARBALL_SHA256=${SOURCES.core.sha256}`));
 });
 
@@ -147,7 +151,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
   assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status', 'walletsync']);
-  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
+  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getblockhash', 'getnetworkinfo', 'getmempoolinfo']);
   assert.deepEqual(RPC_WHITELIST.producer, [
     'getblockchaininfo',
     'getblockhash',

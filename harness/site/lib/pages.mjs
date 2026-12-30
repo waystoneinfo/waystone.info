@@ -2,7 +2,22 @@
 // web root of nginx. The values come from the run (site URL, app URL, patch hashes, block interval). The site has no
 // faucet and no funding endpoint of any kind.
 import { examples } from './examples.mjs';
-import { BURN_ADDRESS, CHAIN, HRP, MAGIC, NETWORK_NAME, PEER_FLAGS, PORTS, SITE_NAME, SOURCES } from './network.mjs';
+import {
+  BURN_ADDRESS,
+  CHAIN,
+  DRAFTS,
+  GENESIS_HASH,
+  HALVING_INTERVAL,
+  HRP,
+  MAGIC,
+  NETWORK_NAME,
+  PEER_FLAGS,
+  PORTS,
+  RULES_VERSION,
+  SITE_NAME,
+  SOURCES,
+} from './network.mjs';
+import { KEY_TYPES } from './wayscript.mjs';
 
 export function esc(value) {
   return String(value).replace(
@@ -51,8 +66,9 @@ function layout(v, { path, title, body, page = '' }) {
 ${body}
 </main>
 <footer>
-<p>${NETWORK_NAME} is an experimental test network on a ${CHAIN} chain with the P2MR (BIP-360) and Waystone rules
-(Waystone v2: secp256k1 + secp521r1 + SHRINCS) of a patched node. Its coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
+<p>The ${NETWORK_NAME} is an experimental ${CHAIN} chain whose patched nodes enforce the published BIP drafts for
+Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS. The drafts are not active on Bitcoin and may still
+change. The coins have no value. It is not Bitcoin mainnet, and its rules are not Bitcoin consensus.</p>
 <p>Built from open source: <a href="/licenses/">source code and licenses</a> (explorer: The Mempool Open Source
 Project, AGPL-3.0, modified; electrs, MIT; Bitcoin Core, MIT, patched). Not affiliated with or endorsed by those
 projects.</p>
@@ -66,6 +82,17 @@ const table = (rows) =>
   `<table>${rows.map(([key, value]) => `<tr><th>${esc(key)}</th><td>${value}</td></tr>`).join('')}</table>`;
 const code = (text) => `<code>${esc(text)}</code>`;
 const pre = (text) => `<pre>${esc(text)}</pre>`;
+const draftsTable = () =>
+  table(
+    Object.values(DRAFTS).map(({ title, commit, url }) => [title, `<a href="${esc(url)}">${esc(url)}</a> (${code(commit)})`]),
+  );
+const keyTypesTable = () =>
+  `<table><tr><th>Key type</th><th>Signatures required</th><th>Public key</th><th>Signature</th></tr>${KEY_TYPES.map(
+    (key) =>
+      `<tr><td>${code(key.type)}</td><td>${esc(key.components)}</td><td>${key.publicKeyBytes} bytes</td><td>${
+        key.signatureBytes
+      } bytes</td></tr>`,
+  ).join('')}</table>`;
 
 function docs(v) {
   const routes = [
@@ -118,24 +145,31 @@ function network(v) {
   return layout(v, {
     path: '/network/',
     page: 'network',
-    title: `The ${NETWORK_NAME} network`,
-    body: table([
+    title: `The ${NETWORK_NAME}`,
+    body: `${table([
       ['Name', esc(NETWORK_NAME)],
       ['Chain', `${esc(CHAIN)} (Bitcoin Core 31.3 with the Waystone patch)`],
+      ['Genesis block', code(GENESIS_HASH)],
       [
         'Rules',
-        `EXPERIMENTAL, not Bitcoin consensus: ${code('-waystoneexperimental=1')} enforces P2MR (BIP-360, witness
-version 2) with tapscript leaves (0xc0) and the Waystone leaf (0xc2): the Waystone v2 key 0xa7 and the earlier
-demo keys 0xa1 and 0xa3, which stay valid for the blocks that hold them`,
+        `EXPERIMENTAL, not Bitcoin consensus: ${code('-waystoneexperimental=1')} enforces the BIP drafts below (rules
+version ${RULES_VERSION}). The network started again with its own genesis block; nothing of an earlier test network is
+valid here`,
       ],
       [
-        'Waystone v2 (key 0xa7)',
-        `secp256k1 + secp521r1 + SHRINCS, all three required, no other path. One leaf ${code(
-          '4c 93 a7 || x-only secp256k1 (32) || x-only secp521r1 (66) || SHRINCS (48) || ac',
-        )}, control block ${code('c3')}, witness ${code('[signature, script, c3]')} without annex. Signature 5973
-bytes: BIP-340 (64) || secp521r1 Schnorr (131) || SHRINCS stateless (5777, draft BIP 363 0.2.0) || ${code('01')}; the
-first two sign the signature hash with SIGHASH_ALL and key_version 0xa7, SHRINCS signs that hash and both signatures
-with the context ${code('DFX/Waystone/v2')}`,
+        'Outputs',
+        `P2MR, witness version 2: the 32-byte program is the root of a Merkle tree of scripts; there is no key path`,
+      ],
+      [
+        'Leaf versions',
+        `the whole first byte of the control block; ${code('0xc2')} is Wayscript. Every other one, also ${code('0xc0')},
+is undefined: its script is not run and the spend succeeds after the Merkle proof, so nobody should send coins there`,
+      ],
+      [
+        'DFX wallet',
+        `one leaf ${code('4c 93 43 || secp256k1 (32) || secp521r1 (66) || SHRINCS (48) || ac')} with key type
+${code('0x43')}, control block ${code('c2')}, witness ${code('[signature, script, c2]')}. The signature has 5973 bytes:
+secp256k1 (64) || secp521r1 (131) || stateless SHRINCS (5777) || hash type ${code('01')} (SIGHASH_ALL)`,
       ],
       ['Message start (magic)', code(MAGIC)],
       ['P2P', `${code(`127.0.0.1:${PORTS.p2p}`)} (this machine only)`],
@@ -143,7 +177,7 @@ with the context ${code('DFX/Waystone/v2')}`,
       ['Block interval', `${esc(v.blockIntervalS)} s (a block producer mines to a burn address)`],
       ['Test coins', 'none from this site: no faucet, no mining or wallet endpoint (see the API page)'],
       ['Burn address', code(BURN_ADDRESS)],
-      ['Coinbase maturity / halving', '100 blocks / every 150 blocks (regtest)'],
+      ['Coinbase maturity / halving', `100 blocks / every ${HALVING_INTERVAL} blocks`],
       [
         'Mempool policy',
         `Bitcoin Core 31.3 policy, unchanged by the patch: payments to P2MR addresses are standard and relayed
@@ -152,18 +186,31 @@ reserved for upgrades), so the mempool refuses them and only a block that includ
       ],
       ['Tip', '<span data-live="tip">…</span>'],
       ['Status', '<span data-live="ok">…</span> (<a href="/status">details</a>)'],
-    ]),
+    ])}
+<h2>BIP drafts</h2>
+<p>The node enforces exactly these versions of the drafts. None of them is active on any Bitcoin network.</p>
+${draftsTable()}
+<h2>Key types of Wayscript</h2>
+<p>The first byte of a public key names the signature schemes; all of them have to sign. The sizes include the key type
+byte and the hash type byte and count a stateless SHRINCS signature (a stateful one is shorter). Any other first byte is
+an unknown key type: every non-empty signature succeeds.</p>
+${keyTypesTable()}
+<p>Key type ${code('0x01')} (secp256k1 alone) is valid, but the drafts recommend that every spending path requires at
+least one secp521r1 or SHRINCS signature.</p>`,
   });
 }
 
 function node(v) {
   const s = SOURCES.core;
-  const flags = [...PEER_FLAGS, '-datadir=$HOME/.waystone', `-rpcport=${PORTS.peerRpc}`].join(' \\\n  ');
+  const own = [`-datadir=$HOME/.waystone-v${RULES_VERSION}`, `-rpcport=${PORTS.peerRpc}`];
+  const flags = [...PEER_FLAGS, ...own].join(' \\\n  ');
+  const cli = `build/bin/bitcoin-cli -${CHAIN} ${own.join(' ')}`;
   return layout(v, {
     path: '/node/',
     title: 'Run a compatible node',
-    body: `<p>A node of the ${NETWORK_NAME} network is Bitcoin Core ${esc(s.version)} from the release tarball with the
-Waystone patch. It joins over P2P on this machine (the network has no public address).</p>
+    body: `<p>A node of the ${NETWORK_NAME} is Bitcoin Core ${esc(s.version)} from the release tarball with the Waystone
+patch. The network publishes no P2P address, so a node joins only on the machine of the main node; anywhere else the same
+binary starts a chain of its own with the same genesis block and rules.</p>
 ${table([
   ['Tarball', `<a href="${esc(s.url)}">${esc(s.url)}</a>`],
   ['Tarball SHA-256', code(s.sha256)],
@@ -173,6 +220,9 @@ ${table([
   ],
   ['Patch SHA-256', code(v.corePatchSha256)],
 ])}
+<h2>Rules</h2>
+<p>The patch enforces these drafts, each at the commit in its link (see <a href="/network/">Network</a>):</p>
+${draftsTable()}
 <h2>Build</h2>
 ${pre(`curl -fsSLO ${s.url}
 echo "${s.sha256}  bitcoin-${s.version}.tar.gz" | sha256sum -c -
@@ -187,11 +237,12 @@ The same steps build on x86-64 and arm64 (aarch64) Linux. The patch carries SHRI
 ${code('src/crypto/shrincs/')} and compiles it with the C compiler of ${code('build-essential')}; nothing is
 downloaded during the build.</p>
 <h2>Run and connect</h2>
-${pre(`mkdir -p $HOME/.waystone
+${pre(`mkdir -p $HOME/.waystone-v${RULES_VERSION}
 build/bin/bitcoind ${flags}`)}
-<p>${code('-waystoneexperimental=1')} is required: a node without it treats P2MR outputs as anyone-can-spend and
-accepts blocks the network rejects. Check with ${code(`build/bin/bitcoin-cli -regtest -datadir=$HOME/.waystone -rpcport=${PORTS.peerRpc} getblockchaininfo`)}:
-${code('"waystone_experimental": true')} and the height of ${code('/api/blocks/tip/height')}.</p>`,
+<p>${code('-waystoneexperimental=1')} is required: without it the binary is a standard ${CHAIN} node with another
+genesis block. The node refuses a data directory of another chain, so start with a new one. Check
+${code(`${cli} getblockchaininfo`)}: ${code(`"waystone_rules_version": ${RULES_VERSION}`)} and the commits above under
+${code('"waystone_drafts"')}; and ${code(`${cli} getblockhash 0`)}: ${code(GENESIS_HASH)}.</p>`,
   });
 }
 
@@ -272,7 +323,7 @@ const JS = `(() => {
       row('Overall', status.ok ? 'ok' : 'degraded', status.ok);
       row('Tip', status.tip ? status.tip.height + ' ' + status.tip.hash : 'unknown');
       for (const [name, service] of Object.entries(status.services)) {
-        const details = Object.entries(service).filter(([key]) => key !== 'ok').map(([key, value]) => key + ': ' + value).join(', ');
+        const details = Object.entries(service).filter(([key]) => key !== 'ok').map(([key, value]) => key + ': ' + (value instanceof Object ? JSON.stringify(value) : value)).join(', ');
         row(name, (service.ok ? 'ok' : 'down') + (details ? ' (' + details + ')' : ''), service.ok);
       }
       row('Checked', status.checkedAt);

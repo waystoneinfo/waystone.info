@@ -1,11 +1,20 @@
-# waystone.info: the Waystone network site (EXPERIMENTAL, localhost only)
+# waystone.info: the site of the DFX test network v3 (EXPERIMENTAL)
 
-waystone.info is the network site of **Waystone**, an experimental test network on a regtest chain of Bitcoin Core 31.3
-with the P2MR (BIP-360) and Waystone demo rules of [`../regtest-node`](../regtest-node/README.md)
-(`-waystoneexperimental=1`). It gives the experience of a custom public test network (as Mutinynet does for signet): an
-explorer with an Esplora API and a WebSocket, API docs with working examples, a block every 30 seconds, a status page
-and P2P for compatible nodes. Everything runs on one machine and listens on `127.0.0.1` only: there is no DNS name, no
-public deployment and no secret of anyone. The rules are not Bitcoin consensus; the coins have no value.
+<https://waystone.info/> is the public site of the **DFX test network v3**, a regtest chain of Bitcoin Core 31.3 whose
+nodes enforce the published BIP drafts for Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS
+([`../regtest-node`](../regtest-node/README.md), commits in [`../sources.json`](../sources.json)). The drafts are not
+active on Bitcoin, the rules are not Bitcoin consensus and the coins have no value. The site has an explorer with an
+Esplora API and a WebSocket, API docs with working examples, a block every 30 seconds and a status page.
+
+This directory holds its code, and `run-site.sh`, which starts a disposable copy of everything on one machine. Every
+process listens on `127.0.0.1` only; a public deployment puts its own web server in front of nginx (port 4080) and
+publishes nothing else. The runbook of the change to this network is
+[`docs/rollout-bip-drafts.md`](https://github.com/waystoneinfo/waystone.info/blob/develop/docs/rollout-bip-drafts.md).
+
+**Only a node of this network is accepted.** The status service, every producer tick, the submission queue and
+`site.mjs fund` first require `getblockchaininfo` with chain `regtest` and `waystone_rules_version` 3, and `getblockhash
+0` equal to `4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a` (`lib/node-check.mjs`). On any other node
+the status is degraded, nothing is mined, a submission answers 503, and the error names each difference.
 
 **There is no public faucet.** The site has no faucet page, API or service and no path that mines, generates, pays or
 reaches the node's RPC, a wallet or an administration endpoint; `POST /api/tx` only relays a transaction its sender
@@ -21,7 +30,7 @@ signed. Test coins exist only
 
 ## Run
 
-On a disposable machine with root (a work VM):
+On a disposable machine with root (a work VM), never on a host whose chain must be kept: `reset` and `down` delete it.
 
 ```bash
 npm ci
@@ -63,7 +72,7 @@ status.
 | Node target for the sync     | `${WAYSTONE_SITE_DIR}/node-target`: `18443 <path of that login>` (the format of the live harness's `node-target`; no secret)                                                                                                                                                                                                                                                                               |
 | Explorer / API               | `http://127.0.0.1:4080/` (`WAYSTONE_SITE_URL`), Esplora under `/api/`                                                                                                                                                                                                                                                                                                                                      |
 | DFX wallet link              | `WAYSTONE_APP_URL` (default `http://localhost:3001/`)                                                                                                                                                                                                                                                                                                                                                      |
-| Block producer               | `WAYSTONE_BLOCK_INTERVAL_S` (default 30; `0` stops it): every block also halves the regtest subsidy sooner (every 150 blocks)                                                                                                                                                                                                                                                                              |
+| Block producer               | `WAYSTONE_BLOCK_INTERVAL_S` (default 30; `0` stops it): the subsidy halves every 210000 blocks (about 73 days at 30 s)                                                                                                                                                                                                                                                                              |
 | Smoke against the live stack | `WAYSTONE_FRONT_API_URL` (default `http://127.0.0.1:3000`) and `WAYSTONE_REQUIRE_FRONT_API=1`: the wallet-api live faucet must answer 401 without a session                                                                                                                                                                                                                                                |
 | Logs                         | `${WAYSTONE_EXPLORER_DIR}/logs/` (electrs, backend, producer, status), `${WAYSTONE_EXPLORER_DIR}/web/` (nginx); node `node/regtest/debug.log`                                                                                                                                                                                                                                                              |
 | Users                        | `waystone-explorer` (node), `waystone-electrs`, `waystone-mempool`, `waystone-web`, `waystone-site`, `waystone-producer`                                                                                                                                                                                                                                                                                   |
@@ -133,7 +142,7 @@ by `rpcwhitelist` (`RPC_WHITELIST`, taken from the RPC calls of the pinned sourc
 - the producer: `getblockchaininfo`, `getblockhash`, `getblock`, `generatetoaddress`, `generateblock`,
   `decoderawtransaction` (its coinbases go to the burn address, a constant of its code, except the one coinbase of an
   operator funding request; see "Private submission queue");
-- the status service: `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`;
+- the status service: `getblockchaininfo`, `getblockhash`, `getnetworkinfo`, `getmempoolinfo`;
 - nginx (`waystone-web`): no login; it reads only the world-readable web roots.
 
 Per service user and address family, owner rules reject every packet that does not leave over `lo` and every DNS
@@ -143,9 +152,11 @@ cover the viewer's browser: there only configuration and code keep the pages fro
 
 ## Network
 
-- Chain: regtest (magic `fabfb5da`, addresses `bcrt1…`, P2MR `bcrt1z…`), coinbase maturity 100, halving every 150
-  blocks. `up` fills a fresh chain with the regtest-node scenario (P2MR funding, valid spends of the three key types,
-  rejected blocks); its coins stay with the scenario's synthetic keys.
+- Chain: regtest with its own genesis block and magic `d7c1d9b3` (addresses `bcrt1…`, P2MR `bcrt1z…`), coinbase maturity
+  100, halving every 210000 blocks. `up` fills a fresh chain with the regtest-node scenario (P2MR funding, valid spends,
+  rejected blocks); its coins stay with the scenario's synthetic keys. Nothing of an earlier test network is valid here:
+  it had the genesis block of standard regtest, and its node, data directory, electrs database and `queue.json` are not
+  used again.
 - Block production: the producer mines one block every `WAYSTONE_BLOCK_INTERVAL_S` seconds to the burn address (P2WSH
   of `OP_RETURN`, provably unspendable), so relayed transactions confirm. It takes no address from anyone over the
   network. In a shared install it is the only process that mines (a shared wallet-api sync login has no mining method;
@@ -171,9 +182,9 @@ asks for the state; it never mines. `run-site.sh` and the live harness never con
 | Token       | `Authorization: Bearer <64 hex>`, from the 0600 file `site.mjs submit-token <file>` writes (32 random bytes, generated per install, never printed); compared in constant time                                                                                                                                                  |
 | Submit      | `POST /v1/submit` `{"hex":"<signed raw tx>"}` → `202 {txid, wtxid, status:"queued", submittedAt}`; the same txid again (also with another witness) → `200` with its record, never a second entry                                                                                                                               |
 | State       | `GET /v1/submit/<txid>` → `200 {txid, wtxid, status: queued\|mined\|rejected, blockhash, height, reason, submittedAt, updatedAt}`, `404` unknown, `400` not 64 hex                                                                                                                                                             |
-| Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction` fails, exactly 64 hex characters, which `generateblock` would take as a txid, or no input), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` node down |
+| Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction` fails, exactly 64 hex characters, which `generateblock` would take as a txid, or no input), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` `node-unavailable` (node down, or with a `reason`: a node of another network). Witnesses are not judged here: the outputs a transaction spends are not in it; the node judges them when it mines |
 | Bounds      | `WAYSTONE_SUBMIT_QUEUE_MAX` (100 waiting, at most 1000: `queue.json` is rewritten whole on every change), `WAYSTONE_SUBMIT_RATE_PER_S` / `WAYSTONE_SUBMIT_BURST` (1/s, burst 10, POST, per token; GET 10/s, burst 50), `WAYSTONE_SUBMIT_BLOCK_MAX_TXS` (25 per block, 400 kB)                                                  |
-| Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept                                                                                                                                                                                             |
+| Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept. The file names its genesis block: the producer refuses the queue of another chain and needs a new, empty `PRODUCER_DIR` then                                                                                                                                                                                             |
 
 Each tick mines exactly one block: `generateblock(<burn address>, [queued raw txs, oldest first])` while transactions
 wait, else the burn block. When the node refuses that block, the tick mines the burn block instead (the cadence holds)
@@ -190,7 +201,9 @@ counters only (`queue`, `fundingPending`) to the burn address.
 
 **Operator funding** (no faucet: root on the machine, one request at a time): `PRODUCER_DIR=<producer dir> node
 bin/site.mjs fund <bcrt1… address>` writes `fund-request.json` (owned by the producer's user); a second request is
-refused while it is pending. The next tick mines `generatetoaddress(1, <address>)` instead of any other block: exactly
+refused while it is pending. It exits with 1 and requests nothing when the coinbase of the next block would pay 0 sats:
+it lets the node assemble that block without submitting it (`generateblock` with `submit` false) and reads its coinbase.
+The producer asks the same before it mines the funding block. The next tick mines `generatetoaddress(1, <address>)` instead of any other block: exactly
 one coinbase. The result is in `${PRODUCER_DIR}/fund-last.json` (`blockhash`, `height`, `matureAtHeight`). The coinbase
 is spendable after 100 confirmations, about 50 minutes at 30 s per block; a spend submitted earlier is rejected
 (`bad-txns-premature-spend-of-coinbase`).
@@ -265,7 +278,7 @@ load statistics from the upstream; `branding` is always set, else the explorer w
 `SERVICES_API` `/api/v1/services` (closed by nginx), the icon and logo in `../explorer/assets/`, and `site.mjs brand`
 rewrites the built `index.html` files (title, descriptions, no upstream meta tags or icons, canonical link, the site's
 links). The patch keeps only the backend's listener on 127.0.0.1, the footer's AGPL source notice in place of the
-upstream's social links and the signature column of Waystone v2 inputs (see
+upstream's social links and the display of P2MR inputs and Wayscript signatures (see
 [`../explorer/README.md`](../explorer/README.md)).
 
 ## Licensing

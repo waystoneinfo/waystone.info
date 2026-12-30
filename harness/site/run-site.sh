@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # agent-resources: cpus=2
 #
-# EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
+# EXPERIMENTAL: a disposable copy of waystone.info, the site of the DFX test network v3, on one machine. It listens on
+# loopback only and is not the way to change the public deployment (`down` and `reset` DELETE the chain and all state):
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
 # configuration plus a minimal patch, backend in esplora mode), the block producer, the status service, the static
 # pages (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
@@ -70,6 +71,9 @@ MEMPOOL_COMMIT=9b75f724f8002fdb78d6e6e5ba004cc75b06bf51
 ELECTRS_TAG=v3.3.0
 ELECTRS_COMMIT=141215c349d5cfbabf8f2b925f3dcea59fed0510
 CORE_VERSION=31.3
+# The network of lib/network.mjs: the genesis block and the rules version its node must have.
+GENESIS_HASH=4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
+RULES_VERSION=3
 BRANDING_PATCH="${EXPLORER_DIR}/waystone-branding-${MEMPOOL_TAG}.patch"
 CORE_PATCH="${PACKAGE}/harness/regtest-node/waystone-experimental-v${CORE_VERSION}.patch"
 # Rust: rustup-init 1.29.4 for the machine's architecture (SHA-256 as published in
@@ -213,7 +217,7 @@ build_electrs() {
 }
 
 # The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice, the
-# signature column of Waystone v2 inputs), and
+# display of P2MR inputs and Wayscript signatures), and
 # everything else as configuration: mempool-frontend-config.json with CUSTOMIZATION waystone-customize.json (enterprise
 # branding: own title, header and footer logo, dashboard widgets; no site_id, so no statistics), the site's icon and
 # logo, and the built index.html files rewritten by `site.mjs brand` (title, descriptions, no upstream meta or icons,
@@ -381,11 +385,14 @@ start_node() {
   as_user "${CORE_BIN}/bitcoind" -regtest -datadir="${STATE}/node" -waystoneexperimental=1 -txindex=1 -listen=1 \
     -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 \
     -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="${RPC_PORT}" -daemon
-  for _ in $(seq 1 60); do node_cli getblockcount >/dev/null 2>&1 && return 0; sleep 0.5; done
-  die "the node did not start"
+  for _ in $(seq 1 60); do node_cli getblockcount >/dev/null 2>&1 && break; sleep 0.5; done
+  node_cli getblockcount >/dev/null 2>&1 || die "the node did not start"
+  [[ "$(node_cli getblockhash 0)" == "${GENESIS_HASH}" ]] || die "the node runs another chain (genesis block)"
+  node_cli getblockchaininfo | grep -q "\"waystone_rules_version\": ${RULES_VERSION}," ||
+    die "the node does not enforce rules version ${RULES_VERSION}"
 }
 
-# A fresh chain gets the harness scenario: P2MR funding, valid spends of the three key types, rejected blocks. It runs
+# A fresh chain gets the harness scenario: P2MR funding, valid spends of the key types, rejected blocks. It runs
 # as root over the node's private loopback RPC (cookie); its coins stay with its own synthetic keys.
 fill_chain() {
   if [[ "$(node_cli getblockcount)" == "0" ]]; then
@@ -526,7 +533,7 @@ up() {
 }
 
 status() {
-  echo "== waystone.info (EXPERIMENTAL, regtest-based Waystone network): ${SITE_URL}"
+  echo "== waystone.info (EXPERIMENTAL, DFX test network v3 on regtest): ${SITE_URL}"
   echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
   echo "   node RPC 127.0.0.1:${RPC_PORT} (private), P2P 127.0.0.1:${P2P_PORT} (compatible nodes on this machine)"
@@ -686,7 +693,7 @@ smoke() {
   # The smoke's own test coins come from the isolated setup only: smoke.mjs mines to its own test address over the
   # node's private loopback RPC (cookie, root), never through the site.
   WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${playwright}" \
-    WAYSTONE_PACKAGE="${PACKAGE}" NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
+    NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
     WAYSTONE_FRONT_API_URL="${WAYSTONE_FRONT_API_URL:-http://127.0.0.1:3000}" \
     WAYSTONE_REQUIRE_FRONT_API="${WAYSTONE_REQUIRE_FRONT_API:-0}" node "${HERE}/smoke/smoke.mjs" || failed=1
   sleep 1
