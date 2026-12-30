@@ -342,7 +342,7 @@ test('inputs that spend no P2MR output are read exactly as upstream reads them',
     `521f${program.slice(2)}`,
     `5220${program.toUpperCase()}`,
   ]) {
-    const vin = input(spk, p2mr.witness, spk.startsWith('5120') ? 'v1_p2tr' : 'unknown');
+    const vin = input(spk, p2mr.witness, { type: spk.startsWith('5120') ? 'v1_p2tr' : 'unknown' });
     assert.equal(parseP2mrInput(vin), null, spk);
     assert.equal(inputSignatureNote(vin), null, spk);
     assert.deepEqual(processInputSignatures(vin), [], spk);
@@ -360,19 +360,19 @@ test('inputs that spend no P2MR output are read exactly as upstream reads them',
   assert.equal(der.label, undefined);
   assert.equal(inputSignatureNote(grant.vin[0]), null);
   const schnorr = 'ab'.repeat(64);
-  assert.deepEqual(processInputSignatures(input(`5120${program}`, [schnorr], 'v1_p2tr')), [
+  assert.deepEqual(processInputSignatures(input(`5120${program}`, [schnorr], { type: 'v1_p2tr' })), [
     { signature: schnorr, sighash: SighashFlag.DEFAULT },
   ]);
-  assert.deepEqual(processInputSignatures(input(`5120${program}`, [`${schnorr}83`], 'v1_p2tr')), [
+  assert.deepEqual(processInputSignatures(input(`5120${program}`, [`${schnorr}83`], { type: 'v1_p2tr' })), [
     { signature: `${schnorr}83`, sighash: 0x83 },
   ]);
   const p2pkh = {
-    ...input(`76a914${'11'.repeat(20)}88ac`, undefined, 'p2pkh'),
+    ...input(`76a914${'11'.repeat(20)}88ac`, undefined, { type: 'p2pkh' }),
     scriptsig_asm: `OP_PUSHBYTES_71 ${grant.vin[0].witness[0]} OP_PUSHBYTES_33 ${grant.vin[0].witness[1]}`,
   };
   assert.deepEqual(processInputSignatures(p2pkh), [{ signature: grant.vin[0].witness[0], sighash: SighashFlag.ALL }]);
   // An unsigned P2WPKH input stays unsigned.
-  const unsigned = input(grant.vin[0].prevout.scriptpubkey, [], 'v0_p2wpkh');
+  const unsigned = input(grant.vin[0].prevout.scriptpubkey, [], { type: 'v0_p2wpkh' });
   assert.deepEqual(processInputSignatures(unsigned), []);
   assert.equal(inputSignatureNote(unsigned), null);
 });
@@ -383,34 +383,40 @@ test('every other upstream input type keeps its reading (p2pk, multisig, p2sh wi
   const sig = (signature, sighash) => ({ signature, sighash });
   const hash20 = '11'.repeat(20);
   const cases = {
-    p2pk: [{ ...input(`21${pubkey}ac`, undefined, 'p2pk'), scriptsig_asm: `OP_PUSHBYTES_71 ${der}` }, [sig(der, 1)]],
+    p2pk: [
+      { ...input(`21${pubkey}ac`, undefined, { type: 'p2pk' }), scriptsig_asm: `OP_PUSHBYTES_71 ${der}` },
+      [sig(der, 1)],
+    ],
     multisig: [
       {
-        ...input(`5121${pubkey}51ae`, undefined, 'multisig'),
+        ...input(`5121${pubkey}51ae`, undefined, { type: 'multisig' }),
         scriptsig_asm: `OP_0 OP_PUSHBYTES_71 ${der} OP_PUSHBYTES_71 ${der83}`,
       },
       [sig(der, 1), sig(der83, 0x83)],
     ],
     'p2sh-p2wpkh (witness)': [
-      { ...input(`a914${hash20}87`, [der, pubkey], 'p2sh'), scriptsig_asm: `OP_PUSHBYTES_22 0014${hash20}` },
+      {
+        ...input(`a914${hash20}87`, [der, pubkey], { type: 'p2sh' }),
+        scriptsig_asm: `OP_PUSHBYTES_22 0014${hash20}`,
+      },
       [sig(der, 1)],
     ],
     'p2sh multisig (scriptSig and redeem script)': [
       {
-        ...input(`a914${hash20}87`, undefined, 'p2sh'),
+        ...input(`a914${hash20}87`, undefined, { type: 'p2sh' }),
         scriptsig_asm: `OP_0 OP_PUSHBYTES_71 ${der83} OP_PUSHBYTES_37 5121${pubkey}51ae`,
         inner_redeemscript_asm: `OP_PUSHNUM_1 OP_PUSHBYTES_33 ${pubkey} OP_PUSHNUM_1 OP_CHECKMULTISIG`,
       },
       [sig(der83, 0x83)],
     ],
     p2wsh: [
-      input(`0020${'22'.repeat(32)}`, ['', der, der83, `5121${pubkey}51ae`], 'v0_p2wsh'),
+      input(`0020${'22'.repeat(32)}`, ['', der, der83, `5121${pubkey}51ae`], { type: 'v0_p2wsh' }),
       [sig(der, 1), sig(der83, 0x83)],
     ],
-    'p2wsh without signature': [input(`0020${'22'.repeat(32)}`, ['', `5121${pubkey}51ae`], 'v0_p2wsh'), []],
+    'p2wsh without signature': [input(`0020${'22'.repeat(32)}`, ['', `5121${pubkey}51ae`], { type: 'v0_p2wsh' }), []],
     // esplora omits `witness` for an input without one
-    'p2wpkh without witness': [input(GRANT.vin[0].prevout.scriptpubkey, undefined, 'v0_p2wpkh'), []],
-    'p2wsh without witness': [input(`0020${'22'.repeat(32)}`, undefined, 'v0_p2wsh'), []],
+    'p2wpkh without witness': [input(GRANT.vin[0].prevout.scriptpubkey, undefined, { type: 'v0_p2wpkh' }), []],
+    'p2wsh without witness': [input(`0020${'22'.repeat(32)}`, undefined, { type: 'v0_p2wsh' }), []],
   };
   for (const [name, [vin, expected]] of Object.entries(cases)) {
     assert.deepEqual(processInputSignatures(vin), expected, name);
@@ -440,7 +446,7 @@ test('default mode: only transactions whose every input is proven unsigned count
     'an unrecognized and an empty P2MR input': [[malformed, empty], false],
     'one P2MR input without witness': [[empty], true],
     'two P2MR inputs without witness': [[empty, input(spk, undefined)], true],
-    'an unsigned P2WPKH and an empty P2MR input': [[input(grant.prevout.scriptpubkey, [], 'v0_p2wpkh'), empty], true],
+    'an unsigned P2WPKH and an empty P2MR input': [[input(grant.prevout.scriptpubkey, [], { type: 'v0_p2wpkh' }), empty], true],
     'a signed P2WPKH and an empty P2MR input': [[grant, empty], false],
   };
   for (const [name, [vins, expected]] of Object.entries(cases)) {
