@@ -427,8 +427,7 @@ def execute(ctx, script, stack):
         if name in ('IF', 'NOTIF'):
             value = False
             if running:
-                if not stack:
-                    raise Fail('unbalanced')
+                need(1)
                 if len(stack[-1]) > MAX_ELEMENT:
                     raise Fail('large_element')
                 top = stack.pop()

@@ -7,7 +7,8 @@ active on any Bitcoin network, and each draft may still change.
 
 ## Interface
 
-- **Start option:** `-waystoneexperimental=1`, accepted on regtest only. Without it the binary is an unchanged regtest node.
+- **Start option:** `-waystoneexperimental=1`, for regtest only. Without it the binary is an unchanged regtest node; on
+  other chains it has no effect.
 - **Chain:** with the option, regtest is the chain of the "DFX test network v3".
 
   | Parameter | Value |
@@ -18,8 +19,10 @@ active on any Bitcoin network, and each draft may still change.
   | message start | `d7 c1 d9 b3` |
   | subsidy halving interval | 210000 blocks |
 
-- **Data directory:** a directory of another chain is refused before the node opens anything in it, also with
-  `-reindex`. Start the network with a new, empty data directory.
+- **Data directory:** the node writes the file `waystone_rules_version` into its network directory. Without that file, or
+  with another version in it, a directory that holds a chain is refused before anything in it is written, also with
+  `-reindex` and for `-blocksdir`; so is a directory of this chain when the option is missing. Start the network with a
+  new, empty data directory.
 - **`getblockchaininfo`:**
   - `waystone_rules_version` (number): 3 while the node enforces the rules, otherwise 0;
   - `waystone_drafts` (object): the pinned commits under `waystone`, `wayscript`, `secp521r1_schnorr` and `shrincs`, equal
@@ -29,3 +32,81 @@ active on any Bitcoin network, and each draft may still change.
 - **Mempool:** Core's policy is unchanged. A payment to a P2MR output relays; a spend of one is non-standard
   (`bad-txns-nonstandard-inputs`) and never enters the mempool. The producer mines spends with `generateblock`, which
   applies the full consensus rules. The drafts define no policy, and an invented one would look like part of them.
+
+## Rules in the patch
+
+| Part | Where |
+| --- | --- |
+| P2MR outputs, control block, Merkle proof, annex, leaf versions | `VerifyWitnessProgram` in `script/interpreter.cpp` |
+| Wayscript: BIP 342 with its changes, initial elements of up to 6000 bytes | `ExecuteWitnessScript`, `EvalScript` |
+| large elements | `TouchesLargeElement`, and `OP_PICK` in `EvalScript` |
+| signature opcodes: key types, budget, sizes | `EvalChecksigWayscript`, `waystone/rules.h` |
+| signature message | `SignatureHashWayscript`, `GetP2MRAnnexesSHA256` |
+| components in order, chained with TapCombine | `CheckWayscriptSignature` |
+| Schnorr signatures for secp521r1 | `waystone/schnorr_secp521r1.cpp`, on the curve arithmetic of OpenSSL 3 |
+| SHRINCS, stateful and stateless | `waystone/shrincs/`, unchanged `21Fruits/shrincs-c@34992dc` (MIT) |
+
+An unknown key type, an undefined leaf version, and an output that only looks similar (P2SH-wrapped, another program length
+or witness version) stay open to anyone, as the drafts say. Each refusal has its own text, for example
+`Invalid SHRINCS component signature`; they are in `nodeErrors` of the fixture below.
+
+## Checks
+
+```sh
+WAYSTONE_HARNESS=1 bash harness/regtest-node/run.sh          # build, then every check
+WAYSTONE_HARNESS=1 bash harness/regtest-node/run.sh build    # only the build
+python3 harness/regtest-node/reference/make_cases.py --check # the fixtures are what the generator makes
+```
+
+1. **Vectors in the node's code** (`waystone-draft-vectors`, linked with the node's libraries): every row of the
+   `test-vectors.csv` and `point-test-vectors.csv` of the secp521r1 draft, including key generation and signing. BIP 363
+   publishes no vectors, so `reference/shrincs_vectors.py` makes them with the reference code of the BIP: valid signatures
+   of every kind and size, each with every field changed, cut or extended.
+2. **`scenario.mjs`, rules enforced:** every transaction of [`../fixtures/wayscript-cases.json`](../fixtures/wayscript-cases.json).
+   Each invalid one must be refused for its expected reason, by `generateblock` and in a mined block of its own; all valid
+   ones are mined.
+3. **`scenario.mjs`, option off:** the same transactions, all valid, because P2MR outputs are open to anyone there.
+4. **Data directories:** another chain and another rules version are refused, and no file changes.
+
+`reference/wayscript.py` implements the drafts a second time, in Python and without any code of the patch or of
+`@dfx.swiss/waystone`. `make_cases.py` builds each case with it, compares its verdict with the expectation written next to
+the case, and writes both fixtures. `../fixtures/spends.json` holds payments with 1, 2 and 8 inputs of key type 0x43 for the
+explorer and the site. `reference/drafts/` holds unchanged files of the drafts.
+
+The build needs about 2.1 GB of memory for one file: on a host with 2 GiB add 2 GiB of swap and set `WAYSTONE_BUILD_JOBS=1`.
+
+## Reproducing the build
+
+On Ubuntu 24.04, x86-64 or arm64, as `run.sh build` does it:
+
+```sh
+apt-get install -y build-essential cmake pkgconf python3 libevent-dev libboost-dev libssl-dev
+curl -sSfLO https://bitcoincore.org/bin/bitcoin-core-31.3/bitcoin-31.3.tar.gz
+echo 'f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550  bitcoin-31.3.tar.gz' | sha256sum -c -
+tar xzf bitcoin-31.3.tar.gz && cd bitcoin-31.3
+patch -p1 < ../waystone-experimental-v31.3.patch
+cmake -B build -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF \
+  -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF -DBUILD_KERNEL_LIB=OFF
+cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli waystone-draft-vectors
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `bitcoin-31.3.tar.gz` | `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` |
+| `waystone-experimental-v31.3.patch` | `d5afd07233789e5da0595e9fa55b1780de85adb74be762f18597ce6e0ee74202` |
+| `src/waystone/shrincs/LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
+| `src/waystone/shrincs/sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
+| `src/waystone/shrincs/sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |
+| `src/waystone/shrincs/shrincs.c` | `7c3386c242922196e376435c30366aed97676f3bbc6129cfb7260eb4396bce91` |
+| `src/waystone/shrincs/shrincs.h` | `64a1f919ce0c40412b83c955639f21f92da813cfecf5fcab94ed39e7c6b6a1f3` |
+| `reference/drafts/reference.py` (secp521r1 draft) | `a8be1df27dc457a2f5acddc636a64ee7d87b15537f73a30f09e95188b1ddc82a` |
+| `reference/drafts/test-vectors.csv` (secp521r1 draft) | `267485e0d764665fefdad9537921c5f97eefc82226266f02aa3417e874b0f2ae` |
+| `reference/drafts/point-test-vectors.csv` (secp521r1 draft) | `dbaa44680b2885bdead66eca6523fb558846c9c3dc2f733807a969ba90b227be` |
+| `reference/drafts/shrincs.py` (BIP 363) | `cd481acc116bab3ada824498389e76735ca4a8f0beccfa7ee0fb8ab22228778a` |
+
+The SHRINCS files are the ones that `@dfx.swiss/waystone` compiles to WebAssembly.
+
+## Copies
+
+This directory, `../fixtures` and `../sources.json` depend on nothing else in the repository: a copy works wherever the
+three keep their places next to each other.
