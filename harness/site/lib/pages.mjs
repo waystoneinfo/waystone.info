@@ -3,6 +3,7 @@
 // faucet and no funding endpoint of any kind.
 import { examples } from './examples.mjs';
 import {
+  BLOCK_INTERVAL_S,
   BURN_ADDRESS,
   CHAIN,
   COMPARED_BIP,
@@ -20,8 +21,11 @@ import {
   NETWORK_NAME,
   PEER_FLAGS,
   PINNED_ON,
+  POLICY,
   PORTS,
   REQUIRED_BIPS,
+  RULES_FROM_HEIGHT,
+  RULES_OPTION,
   RULES_VERSION,
   SITE_NAME,
   SOURCES,
@@ -34,9 +38,11 @@ import {
   HASH_TYPES,
   KEY_TYPES,
   LEAF_VERSION,
+  LEAF_VERSION_BYTES,
   MAX_INITIAL_ELEMENT_BYTES,
   MAX_PATH_HASHES,
   MAX_PUSH_BYTES,
+  MERKLE,
   OUTPUT,
   PATH_HASH_BYTES,
   SHRINCS_CONTEXT,
@@ -186,7 +192,7 @@ function network(v) {
       ['Genesis block', code(GENESIS_HASH)],
       [
         'Rules',
-        `EXPERIMENTAL, not Bitcoin consensus: ${code('-waystoneexperimental=1')} enforces the BIP drafts below (rules
+        `EXPERIMENTAL, not Bitcoin consensus: ${code(RULES_OPTION)} enforces the BIP drafts below (rules
 version ${RULES_VERSION}). The network started again with its own genesis block; nothing of an earlier test network is
 valid here`,
       ],
@@ -303,8 +309,10 @@ address is ${OUTPUT.addressEncoding} with the prefix ${code(HRP)}, so it starts 
     ],
     [
       'Control block',
-      `One byte for the leaf version, then 0 to ${MAX_PATH_HASHES} hashes of ${PATH_HASH_BYTES} bytes: the path from the
-script to the Merkle root. The witness ends with the script and the control block, behind them only an optional annex (first
+      `The leaf version (length in bytes: ${LEAF_VERSION_BYTES}), then 0 to ${MAX_PATH_HASHES} hashes of ${PATH_HASH_BYTES} bytes: the path from the
+script to the Merkle root. The hash of a leaf, made from its leaf version and script, has the tag ${code(MERKLE.leafTag)};
+the hash of two nodes, the smaller one first, has the tag ${code(MERKLE.branchTag)}.
+The witness ends with the script and the control block, behind them only an optional annex (first
 byte ${code(ANNEX_PREFIX)}).`,
       [[waystone, 'specification', 'Waystone, Specification']],
     ],
@@ -372,6 +380,7 @@ several.`,
     ],
   ];
 
+  const relay = (yes) => (yes ? 'relay' : 'do not relay');
   const own = [
     [
       'Base chain',
@@ -400,18 +409,20 @@ listens only on its own machine`,
     ],
     [
       'Activation',
-      `none: with ${code('-waystoneexperimental=1')} the rules hold from the first block. The Waystone draft leaves the
+      `none: with ${code(RULES_OPTION)} the rules hold from block ${RULES_FROM_HEIGHT}. The Waystone draft leaves the
 way of ${link(`${waystone.url}#deployment`, 'deployment')} open, and this network proposes none`,
     ],
     [
       'Mempool policy',
-      `that of Bitcoin Core ${esc(core.version)}, unchanged, because the drafts define none: payments to P2MR addresses
-are relayed, spends of P2MR outputs are non-standard and reach the chain only in a block that includes them directly`,
+      `that of ${esc(POLICY.mempool)}, because the drafts define none: the nodes ${relay(POLICY.relaysPaymentsToP2mr)}
+payments to P2MR addresses and ${relay(POLICY.relaysSpendsOfP2mr)} spends of P2MR outputs`,
     ],
     [
       'Block production',
-      `one producer of this site makes a block every ${esc(v.blockIntervalS)} seconds; its coins go to ${code(BURN_ADDRESS)},
-an address that nobody can spend from. It takes spends of P2MR outputs only from a private queue, so there is no public way
+      `not a rule of the standard: how one producer of this site works. Its default is a block every ${BLOCK_INTERVAL_S}
+seconds, and the operator may set another interval. This page was built with the setting ${esc(v.blockIntervalS)} (0 stops the
+producer); ${link('/status', 'Status')} shows the running value. Its coins go to ${code(BURN_ADDRESS)}, an address that nobody
+can spend from. It takes spends of P2MR outputs only from a private queue, so there is no public way
 to hand one in`,
     ],
     [
@@ -421,6 +432,7 @@ arithmetic of secp521r1. If OpenSSL fails internally the node ends, so that it n
     ],
   ];
 
+  const witness = { signature: 'signature', script: 'script', controlBlock: 'control block' };
   const earlierRules = link(inFile(EARLIER_RULES_COMMIT, 'harness/regtest-node/README.md'), 'their description');
   return layout(v, {
     path: '/standard/',
@@ -495,20 +507,25 @@ ${code('OP_CHECKSIG')}, ${WALLET_PROFILE.scriptBytes} bytes`,
 (${code('SIGHASH_ALL')}), the SHRINCS part always ${esc(WALLET_PROFILE.shrincsSignatures)} (${STATELESS_SHRINCS_BYTES} bytes): a
 stateful one needs a counter that must never be used twice`,
   ],
-  ['Witness', `signature, script, control block; no annex`],
+  [
+    'Witness',
+    `${WALLET_PROFILE.witness.map((name) => witness[name]).join(', ')}, in this order; annex: ${esc(WALLET_PROFILE.annex)}`,
+  ],
 ])}
 <h3>Where this network differs from the drafts or narrows them</h3>
 <p>There is no known deviation from the consensus rules of the pinned texts. Everything else that differs is in this list:</p>
 <ul>
-<li>Activation: the drafts are written as a soft fork for Bitcoin; here the rules hold from the first block of an own chain.</li>
-<li>Mempool: a spend of a P2MR output is valid in a block, but the nodes do not relay it.</li>
+<li>Activation: the drafts are written as a soft fork for Bitcoin; here the rules hold from block ${RULES_FROM_HEIGHT} of an own chain.</li>
+<li>Mempool: the nodes ${relay(POLICY.relaysSpendsOfP2mr)} spends of P2MR outputs. In a block a spend that follows the rules is
+valid.</li>
 <li>Blocks: one producer makes them, and it takes such spends only from its private queue.</li>
 <li>Wallets: of the ${KEY_TYPES.length} key types, trees of any depth and two kinds of SHRINCS signatures, the wallet profile uses
 one of each.</li>
 <li>Key type ${code(KEY_TYPES[0].type)}: the drafts advise against a spending path with secp256k1 alone. The nodes accept it, as
 the drafts’ rules demand; the wallet profile does not use it.</li>
-<li>Left out of the node: making keys and signatures, because it only verifies, and verifying signatures in batches, which is
-optional and has the same result.</li>
+<li>Making keys and signatures: the node only verifies. The patch holds code for it, for secp521r1 because the tool that checks
+the test vectors needs it and for SHRINCS as a part of the unmodified library, but the node calls none of it.</li>
+<li>Verifying signatures in batches is optional; the node checks each one alone, with the same result.</li>
 </ul>
 <h2>How to verify it</h2>
 ${table([
@@ -647,7 +664,7 @@ downloaded during the build.</p>
 <h2>Run and connect</h2>
 ${pre(`mkdir -p $HOME/.waystone-v${RULES_VERSION}
 build/bin/bitcoind ${flags}`)}
-<p>${code('-waystoneexperimental=1')} is required: without it the binary is a standard ${CHAIN} node with another
+<p>${code(RULES_OPTION)} is required: without it the binary is a standard ${CHAIN} node with another
 genesis block. The node refuses a data directory of another chain, so start with a new one. Check
 ${code(`${cli} getblockchaininfo`)}: ${code(`"waystone_rules_version": ${RULES_VERSION}`)} and the commits above under
 ${code('"waystone_drafts"')}; and ${code(`${cli} getblockhash 0`)}: ${code(GENESIS_HASH)}.</p>`,

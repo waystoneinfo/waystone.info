@@ -30,9 +30,12 @@ export const SHRINCS_CONTEXT = 'bitcoin0';
 
 /** The only leaf version with rules, the depth of a script tree with the size of its hashes, and the first annex byte. */
 export const LEAF_VERSION = byteHex(0xc2);
+export const LEAF_VERSION_BYTES = 1;
 export const MAX_PATH_HASHES = 128;
 export const PATH_HASH_BYTES = 32;
 export const ANNEX_PREFIX = byteHex(0x50);
+/** The tags of the hashes in the tree: of a leaf (leaf version and script) and of two nodes, the smaller one first. */
+export const MERKLE = Object.freeze({ leafTag: 'TapLeaf', branchTag: 'TapBranch' });
 
 /** The limits of an element of the initial stack and of a push in the script. */
 export const MAX_INITIAL_ELEMENT_BYTES = 6000;
@@ -75,7 +78,8 @@ export const KEY_TYPES = Object.freeze(
 
 /**
  * How wallets of this network use the rules: a tree of one leaf, whose script is `scriptPrefix || public key ||
- * scriptSuffix` (OP_PUSHDATA1 with 147 bytes, then OP_CHECKSIG). The node does not require it.
+ * scriptSuffix` (OP_PUSHDATA1 with 147 bytes, then OP_CHECKSIG). `witness` has its elements from the first to the last.
+ * The node does not require the profile.
  */
 export const WALLET_PROFILE = Object.freeze({
   keyType: byteHex(0x43),
@@ -86,4 +90,6 @@ export const WALLET_PROFILE = Object.freeze({
   scriptBytes: 150,
   hashType: byteHex(0x01),
   shrincsSignatures: 'stateless',
+  witness: Object.freeze(['signature', 'script', 'controlBlock']),
+  annex: 'none',
 });

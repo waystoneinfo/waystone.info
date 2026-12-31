@@ -33,6 +33,13 @@ export function intEnv(env, name, fallback, min, max) {
   return value;
 }
 
+/** The SHA-256 of ../sources.json: the site publishes it as the identity of the definition, so nothing else passes. */
+function definitionSha256(env) {
+  const hash = env.DEFINITION_SHA256;
+  if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('DEFINITION_SHA256 must be 64 lower-case hex digits');
+  return hash;
+}
+
 const siteUrl = (env) => env.WAYSTONE_SITE_URL || `http://127.0.0.1:${PORTS.site}/`;
 const blockIntervalS = (env) => intEnv(env, 'WAYSTONE_BLOCK_INTERVAL_S', BLOCK_INTERVAL_S, 0, 3600);
 
@@ -158,7 +165,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
         blockIntervalS: blockIntervalS(env),
         corePatchSha256: env.CORE_PATCH_SHA256,
         brandingPatchSha256: env.BRANDING_PATCH_SHA256,
-        definitionSha256: env.DEFINITION_SHA256,
+        definitionSha256: definitionSha256(env),
         sourceRef: env.WAYSTONE_SOURCE_REF || 'develop',
       });
       for (const [path, content] of Object.entries(files)) {

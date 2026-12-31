@@ -26,7 +26,9 @@ export const GENESIS_HEADER = Object.freeze({
   nonce: 1,
   merkleRoot: '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b',
 });
-/** The seconds between two blocks of the public network (the default of the producer and of run-site.sh). */
+/** The first block whose spends have to follow the rules. */
+export const RULES_FROM_HEIGHT = 0;
+/** The default of the producer and of run-site.sh in seconds. No rule: the operator of a producer may set another one. */
 export const BLOCK_INTERVAL_S = 30;
 
 /**
@@ -46,7 +48,7 @@ export const DEFINITION_FORMAT = 1;
 // The files under lib/ run without ../sources.json (run-site.sh installs only bin/ and lib/), so the pins stand here a
 // second time; test/node-check.test.mjs and test/standard.test.mjs check that both are equal.
 const textUrl = (repository, commit, file) => `https://github.com/${repository}/blob/${commit}/${file}`;
-/** `bip`, `status`, `assigned`, `requires` and `replaces` are what the header of the text says at the commit, also a "?". */
+/** `title`, `bip`, `status`, `assigned`, `requires` and `replaces` are what the header of the text says at the commit, also a "?". */
 const draft = (title, repository, commit, file, header) =>
   Object.freeze({
     title,
@@ -62,7 +64,7 @@ export const PINNED_ON = '2026-12-30';
 /** The drafts the node enforces, by the names of getblockchaininfo waystone_drafts (../sources.json pins the commits). */
 export const DRAFTS = Object.freeze({
   waystone: draft(
-    'Waystone (Pay to Merkle Root)',
+    'Waystone',
     'BitcoinWaystone/bips',
     'e656aaba7c9838165a531de302e754f3c4307cac',
     'bip-waystone.md',
@@ -96,7 +98,7 @@ export const DRAFTS = Object.freeze({
     { pullRequest: 3, bip: '?', status: 'Draft', assigned: '?', requires: [] },
   ),
   shrincs: draft(
-    'SHRINCS: A Compact Hash-Based Signature Scheme (BIP 363)',
+    'SHRINCS: A Compact Hash-Based Signature Scheme',
     'bitcoin/bips',
     '19e39029f73ff8a1b096ec67798d8d9675955406',
     'bip-0363.md',
@@ -197,6 +199,13 @@ export const SOURCES = Object.freeze({
   },
 });
 
+/** What the mempool of a node takes and relays; smoke/smoke.mjs asks a running node. */
+export const POLICY = Object.freeze({
+  mempool: `Bitcoin Core ${SOURCES.core.version}, unchanged`,
+  relaysPaymentsToP2mr: true,
+  relaysSpendsOfP2mr: false,
+});
+
 /** The node flags of the main node (run-site.sh starts it with exactly these, plus -datadir and -rpcport). */
 export const NODE_FLAGS = Object.freeze([
   '-regtest',
@@ -214,6 +223,9 @@ export const NODE_FLAGS = Object.freeze([
   '-rpcbind=127.0.0.1',
   '-rpcallowip=127.0.0.1',
 ]);
+
+/** The one of these flags that turns the rules on. */
+export const RULES_OPTION = NODE_FLAGS.find((flag) => flag.startsWith('-waystone'));
 
 /** The flags a compatible node uses to join (the second node of the smoke test uses exactly these). */
 export const PEER_FLAGS = Object.freeze([

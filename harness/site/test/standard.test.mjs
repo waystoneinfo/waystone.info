@@ -25,15 +25,18 @@ import {
   INITIAL_SUBSIDY,
   MAGIC,
   NETWORK_NAME,
-  NODE_FLAGS,
   PINNED_ON,
+  POLICY,
   REQUIRED_BIPS,
+  RULES_FROM_HEIGHT,
+  RULES_OPTION,
   RULES_VERSION,
   SOURCES,
   VERIFICATION,
 } from '../lib/network.mjs';
 import { esc, renderSite, unesc } from '../lib/pages.mjs';
 import { COINBASE_MATURITY } from '../lib/queue.mjs';
+import { bytesToHex, compactSize, hexToBytes, taggedHash } from '../lib/tx.mjs';
 import {
   ANNEX_PREFIX,
   BUDGET,
@@ -41,9 +44,11 @@ import {
   HASH_TYPES,
   KEY_TYPES,
   LEAF_VERSION,
+  LEAF_VERSION_BYTES,
   MAX_INITIAL_ELEMENT_BYTES,
   MAX_PATH_HASHES,
   MAX_PUSH_BYTES,
+  MERKLE,
   OUTPUT,
   PATH_HASH_BYTES,
   SHRINCS_CONTEXT,
@@ -99,21 +104,19 @@ function definitionOfLib() {
     verifiedAt: SOURCES_JSON.verifiedAt, // its day is PINNED_ON, see the test
     chain: {
       base: CHAIN,
-      rulesFromHeight: 0,
+      rulesFromHeight: RULES_FROM_HEIGHT,
       genesis: { hash: GENESIS_HASH, time: GENESIS_TIME, ...GENESIS_HEADER },
       messageStart: MAGIC,
       initialSubsidySats: INITIAL_SUBSIDY * 100_000_000,
       halvingInterval: HALVING_INTERVAL,
       coinbaseMaturity: COINBASE_MATURITY,
     },
-    production: { blockIntervalSeconds: BLOCK_INTERVAL_S, burnAddress: BURN_ADDRESS },
-    policy: {
-      mempool: `Bitcoin Core ${SOURCES.core.version}, unchanged`,
-      relaysPaymentsToP2mr: true,
-      relaysSpendsOfP2mr: false,
-    },
+    // How the producer works; /standard/ says that it is no rule.
+    production: { normative: false, defaultBlockIntervalSeconds: BLOCK_INTERVAL_S, burnAddress: BURN_ADDRESS },
+    policy: POLICY,
     output: OUTPUT,
-    controlBlock: { leafVersionBytes: 1, pathHashBytes: PATH_HASH_BYTES, maxPathHashes: MAX_PATH_HASHES },
+    controlBlock: { leafVersionBytes: LEAF_VERSION_BYTES, pathHashBytes: PATH_HASH_BYTES, maxPathHashes: MAX_PATH_HASHES },
+    merkle: MERKLE,
     leafVersion: LEAF_VERSION,
     annexPrefix: ANNEX_PREFIX,
     components: COMPONENTS.map(({ bit, keyBytes, ...rest }) => ({
@@ -138,7 +141,7 @@ function definitionOfLib() {
       coreSha256: SOURCES.core.sha256,
       patch: SOURCES.core.patch,
       patchSha256: PATCH_SHA256,
-      option: NODE_FLAGS.find((flag) => flag.startsWith('-waystone')),
+      option: RULES_OPTION,
       shrincsRepository: SOURCES.shrincs.name,
       shrincsCommit: SOURCES.shrincs.commit,
     },
@@ -186,9 +189,24 @@ test('the derived values of ../sources.json follow from the others', () => {
   // Every signature fits into an element, and the witness pays for the signature.
   for (const { signatureBytes } of keyTypes) assert.ok(signatureBytes <= limits.initialElementBytes);
   assert.ok(key.signatureBytes + walletProfile.scriptBytes >= key.cost);
-  // The payments of the fixtures use the profile.
-  const { keyType, publicKey } = JSON.parse(read('fixtures/spends.json'));
+  // The payments of the fixtures, which the node mines, use the profile.
+  const { keyType, publicKey, spends } = JSON.parse(read('fixtures/spends.json'));
   assert.deepEqual([keyType, publicKey.length / 2], [Number(walletProfile.keyType), key.publicKeyBytes]);
+  const script = `${walletProfile.scriptPrefix}${publicKey}${walletProfile.scriptSuffix}`;
+  const sized = (bytes, hex) => `${bytesToHex(compactSize(bytes))}${hex}`;
+  // The output holds the hash of the one leaf.
+  const leaf = taggedHash(SOURCES_JSON.merkle.leafTag, hexToBytes(walletProfile.controlBlock + sized(walletProfile.scriptBytes, script)));
+  const payment = spends.find(({ inputs }) => inputs === 1);
+  assert.equal(payment.prevouts[0].scriptPubKey, output.scriptPubKeyPrefix + bytesToHex(leaf));
+  // The signed transaction ends with the witness, whose elements are those of the profile and no annex, and the lock time.
+  const elements = {
+    signature: sized(key.signatureBytes, `[0-9a-f]{${2 * key.signatureBytes - 2}}${walletProfile.hashType.slice(2)}`),
+    script: sized(walletProfile.scriptBytes, script),
+    controlBlock: sized(1, walletProfile.controlBlock),
+  };
+  const witness = walletProfile.witness.map((name) => elements[name]).join('');
+  assert.match(payment.signedTx, new RegExp(`${sized(walletProfile.witness.length, witness)}[0-9a-f]{8}$`));
+  assert.equal(walletProfile.annex, 'none');
 });
 
 test('the BIPs listed as required are exactly the numbers in the Requires lines that are no draft of the list', () => {
@@ -248,6 +266,25 @@ test('the node patch enforces what lib/ says: output, SHRINCS sizes and context,
     OUTPUT.witnessVersion,
   );
 
+  // The tree: the hashes with the tags that Bitcoin Core has already, which are lines of context in the patch.
+  for (const [name, tag] of [['TAPLEAF', MERKLE.leafTag], ['TAPBRANCH', MERKLE.branchTag]]) {
+    assert.ok(PATCH.includes(`\n const HashWriter HASHER_${name}{TaggedHash("${tag}")};\n`), tag);
+  }
+  inPatch(' {8}const uint256 tapleaf_hash\\{ComputeTapleafHash\\(leaf_version, script\\)\\};');
+  inPatch(' {12}k = ComputeTapbranchHash\\(k, merkle_path\\.subspan\\(i, waystone::P2MR_NODE_SIZE\\)\\);');
+  // The control block: the leaf version in front of the path.
+  inPatch(' {8}const uint8_t leaf_version\\{control\\[0\\]\\}; // the whole byte');
+  assert.equal(Number(inPatch(' {8}const auto merkle_path\\{std::span\\{control\\}\\.subspan\\((\\d+)\\)\\};')[0]), LEAF_VERSION_BYTES);
+  // The witness from its end: an annex, if there is one, the control block, the script; the script gets the rest.
+  const ends = ['HasP2MRAnnex(stack)', 'valtype& control = SpanPopBack(stack)', 'valtype& script = SpanPopBack(stack)'];
+  const spend = PATCH.slice(PATCH.indexOf('witversion == 2 && program.size()'));
+  const order = ends.map((step) => spend.indexOf(step));
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), `order ${order}`);
+  assert.deepEqual(WALLET_PROFILE.witness.slice(-2), ['script', 'controlBlock']);
+  // No height decides about the rules: they hold for every block of the chain.
+  assert.equal(RULES_FROM_HEIGHT, 0);
+  inPatch(' {4}if \\(consensusparams\\.waystone_rules_version != 0\\) \\{\\n\\+ {8}flags \\|= SCRIPT_VERIFY_WAYSTONE_EXPERIMENTAL;');
+
   // The sizes in the header of the SHRINCS library, which the node compiles.
   const size = (name) => Number(inPatch(`#define SHRINCS_${name} +(\\d+)`)[0]);
   assert.equal(size('SL_SIG_BYTES'), STATELESS_SHRINCS_BYTES);
@@ -297,7 +334,7 @@ test('the SHRINCS library, Bitcoin Core and the producer are the ones that ../so
     const hash = createHash('sha256').update(content).digest('hex');
     assert.ok(readme.includes(`| \`${path}\` | \`${hash}\` |`), `${path}: ${hash}`);
   }
-  assert.match(read('site/run-site.sh'), new RegExp(`^BLOCK_INTERVAL_S="\\$\\{WAYSTONE_BLOCK_INTERVAL_S:-${production.blockIntervalSeconds}\\}"$`, 'm'));
+  assert.match(read('site/run-site.sh'), new RegExp(`^BLOCK_INTERVAL_S="\\$\\{WAYSTONE_BLOCK_INTERVAL_S:-${production.defaultBlockIntervalSeconds}\\}"$`, 'm'));
 });
 
 test('the recorded results belong to this node patch, and to the vectors and cases of the repository', () => {
@@ -443,6 +480,8 @@ test('/standard/: the rules, the seven key types and the own decisions show the 
     assert.equal(rules.match(/<td><code>0x[0-9a-f]{2}<\/code><\/td>/g).length, KEY_TYPES.length, path);
     for (const value of [
       `<code>${LEAF_VERSION}</code>`,
+      `length in bytes: ${LEAF_VERSION_BYTES}`,
+      ...Object.values(MERKLE).map((tag) => `<code>${tag}</code>`),
       `0 to ${MAX_PATH_HASHES} hashes`,
       `${MAX_INITIAL_ELEMENT_BYTES} bytes`,
       ...COMPONENTS.filter(({ cost }) => cost).map(({ name, cost }) => `${cost} for ${name}`),
@@ -468,7 +507,14 @@ test('/standard/: the rules, the seven key types and the own decisions show the 
       `<code>${GENESIS_HEADER.bits}</code>`,
       GENESIS_HEADER.merkleRoot,
       `after\n${COINBASE_MATURITY} blocks`,
-      'every 30 seconds',
+      `<code>${RULES_OPTION}</code> the rules hold from block ${RULES_FROM_HEIGHT}.`,
+      `the rules hold from block ${RULES_FROM_HEIGHT} of an own chain`,
+      `that of ${POLICY.mempool}`,
+      'the nodes relay\npayments to P2MR addresses and do not relay spends of P2MR outputs',
+      'the nodes do not relay spends of P2MR outputs',
+      'signature, script, control block, in this order; annex: none',
+      'not a rule of the standard',
+      `a block every ${BLOCK_INTERVAL_S}\nseconds`,
       BURN_ADDRESS,
       '<code>0x43</code> (secp256k1 + secp521r1 + SHRINCS), a public key of 147 bytes',
       '<code>4c93 &lt;public key&gt; ac</code>',
@@ -485,6 +531,16 @@ test('/standard/: the rules, the seven key types and the own decisions show the 
     for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)) {
       assert.match(row, /<br><a href="https:\/\/github\.com\/[^"]+\/blob\/[0-9a-f]{40}\/[^"#]+#[a-z0-9_-]+">/, path);
     }
+  });
+});
+
+test('/standard/: another interval of the producer is shown as a setting, not as the value of the definition', () => {
+  const other = renderSite({ ...values, blockIntervalS: 7 });
+  onEveryPage((html, text, path) => {
+    const shown = textOf(other[path]);
+    assert.ok(shown.includes(`Its default is a block every ${BLOCK_INTERVAL_S} seconds`), path);
+    assert.ok(shown.includes('This page was built with the setting 7 '), path);
+    assert.ok(other[path].includes('<a href="/status">Status</a> shows the running value'), path);
   });
 });
 
