@@ -397,6 +397,7 @@ function sandbox() {
     'apt-get bash curl fallocate git install ip6tables iptables mkswap nginx node pgrep pkill runuser rustup ' +
     'swapoff systemctl useradd';
   for (const name of recorded.split(' ')) stub(name, `echo "${name} $*" >>"${calls}"\nexit 1`);
+  stub('getent', 'exit 2'); // no service user exists
   stub('swapon', 'echo present'); // so `up` makes no swap file
   stub('sleep', 'exit 0');
   stub('rm', `case "$*" in "-rf ${root}/"*) exec /bin/rm "$@" ;; esac`);
@@ -472,6 +473,7 @@ test('down waits for the node and every service to end before it deletes anythin
     );
   };
   stub('runuser', `echo "runuser $*" >>"${calls}"`); // the node accepts `stop`
+  stub('getent', 'exit 0'); // the service users exist
   for (const dir of [state, site]) {
     mkdirSync(join(dir, 'bin'), { recursive: true });
     writeFileSync(join(dir, marker), '');
@@ -481,9 +483,27 @@ test('down waits for the node and every service to end before it deletes anythin
   running(1e6);
   const stuck = run('down');
   assert.equal(stuck.status, 1);
-  assert.match(stuck.stdout, /the node still runs 120 s after its stop/);
-  assert.match(stuck.stderr, /a process of waystone-explorer still runs; .* are not deleted/);
+  assert.match(stuck.stderr, /^the node still runs after 120 s$/m);
+  assert.match(stuck.stderr, /^a process of waystone-explorer still runs after 60 s\nrun-site\.sh: .* are not deleted$/m);
   for (const dir of [state, site]) assert.ok(existsSync(join(dir, marker)), dir);
+
+  // Only exit status 1 of pgrep says that no process is left. An error of it, or of the question whether the user
+  // exists, deletes nothing.
+  const failed = (status) => {
+    const refused = run('down');
+    assert.equal(refused.status, 1, `pgrep ${status}`);
+    const reason = `cannot tell whether a process of waystone-explorer still runs: pgrep ended with exit status ${status}\n`;
+    assert.ok(refused.stderr.includes(reason), refused.stderr);
+    assert.match(refused.stderr, /are not deleted$/m);
+    for (const dir of [state, site]) assert.ok(existsSync(join(dir, marker)), dir);
+  };
+  for (const status of [2, 3, 127]) {
+    stub('pgrep', `exit ${status}`);
+    failed(status);
+  }
+  stub('getent', 'exit 1');
+  failed(127);
+  stub('getent', 'exit 0');
 
   running(5);
   const down = run('down');
@@ -497,8 +517,61 @@ test('down waits for the node and every service to end before it deletes anythin
 
   // The second node of `smoke` as well
   const peer = /^peer_check\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
-  assert.match(peer, /stop >[^\n]*\n {2}if wait_for_end 120 [^\n]*-datadir=\$\{dir\}[^\n]*; then\n {4}rm -rf "\$\{dir\}"\n/);
+  assert.match(peer, /stop >[^\n]*\n {2}if wait_for_peer_end 120; then\n {4}rm -rf "\$\{dir\}"\n/);
   rmSync(root, { recursive: true });
+});
+
+test('smoke refuses first while the second node of an earlier smoke still runs, or when pgrep cannot tell', () => {
+  const { root, calls, state, site, stub, run, marker } = sandbox();
+  for (const dir of [state, site]) {
+    mkdirSync(dir);
+    writeFileSync(join(dir, marker), '');
+  }
+  mkdirSync(join(state, 'peer'));
+  writeFileSync(join(state, 'peer', 'blk00000.dat'), 'chain');
+  stub('curl', `echo "curl $*" >>"${calls}"`); // the site answers
+  for (const [status, reason] of [
+    [0, /^the second node still runs after 1 s$/m],
+    [2, /^cannot tell whether the second node still runs: pgrep ended with exit status 2$/m],
+  ]) {
+    stub('pgrep', `echo "pgrep $*" >>"${calls}"\nexit ${status}`);
+    const refused = run('smoke');
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, reason);
+    assert.match(refused.stderr, /peer is not deleted and nothing was tested/);
+    assert.deepEqual(refused.calls.slice(1), [`pgrep -u waystone-explorer -f -- -datadir=${state}/peer( |$)`]);
+    assert.equal(readFileSync(join(state, 'peer', 'blk00000.dat'), 'utf8'), 'chain');
+  }
+  rmSync(root, { recursive: true });
+});
+
+test('node_gone of the rollout runbook sees the node of one data directory and fails when pgrep cannot tell', (t) => {
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const helper = /^node_gone\(\) \{[\s\S]*?^\}$/m.exec(readFileSync(runbook, 'utf8'))?.[0];
+  assert.ok(helper, 'node_gone in the runbook');
+  const gone = (list, status, dir = '/new/node') =>
+    spawnSync('bash', ['-c', `pgrep() { printf '%s' "$LIST"; return ${status}; }\n${helper}\nnode_gone "$1"`, 'bash', dir], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, LIST: list },
+    });
+  const other = '7 /old/bin/bitcoind -regtest -datadir=/old/node -txindex=1\n8 bitcoind -datadir=/new/node2\n';
+  assert.equal(gone('', 1).status, 0);
+  assert.equal(gone(other, 0).status, 0);
+  for (const own of ['9 /new/bin/bitcoind -datadir=/new/node -server=1\n', '9 bitcoind -datadir=/new/node\n', '9 bitcoind\n']) {
+    const running = gone(other + own, 0);
+    assert.equal(running.status, 1, own);
+    assert.equal(running.stdout, own); // the process that still runs
+  }
+  for (const status of [2, 3, 127]) {
+    const failed = gone('', status);
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout, `cannot tell: pgrep ended with exit status ${status}\n`);
+  }
+  assert.notEqual(gone(other, 0, '').status, 0); // a variable that a new shell does not have
 });
 
 test('up reports a site that already answers as success only with its own state and a node of this network', () => {

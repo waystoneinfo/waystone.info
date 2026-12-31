@@ -133,16 +133,37 @@ as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
 site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
 
-# Waits until no process matches the pgrep arguments, at most SECONDS; fails when one still runs. `bitcoin-cli stop`
-# answers before the node has written its state and ended, and from then on the process is no longer named bitcoind.
-wait_for_end() { # SECONDS PGREP_ARGUMENT...
-  local tries="$1"
-  shift
+# Waits until no process matches the pgrep arguments, at most SECONDS; fails and says why when one still runs or when
+# pgrep cannot tell: only its exit status 1 means that no process matches. `bitcoin-cli stop` answers before the node has
+# written its state and ended, and from then on the process is no longer named bitcoind.
+wait_for_end() { # SECONDS WHAT PGREP_ARGUMENT...
+  local tries="$1" what="$2" status
+  shift 2
   for _ in $(seq "${tries}"); do
-    pgrep "$@" >/dev/null 2>&1 || return 0
-    sleep 1
+    status=0
+    pgrep "$@" >/dev/null || status=$?
+    case "${status}" in
+      0) sleep 1 ;;
+      1) return 0 ;;
+      *)
+        echo "cannot tell whether ${what} still runs: pgrep ended with exit status ${status}" >&2
+        return 1
+        ;;
+    esac
   done
+  echo "${what} still runs after ${tries} s" >&2
   return 1
+}
+# The second node of `smoke`, found by its data directory.
+wait_for_peer_end() { # SECONDS
+  wait_for_end "$1" "the second node" -u "${USER_NAME}" -f -- "-datadir=${STATE}/peer( |\$)"
+}
+# A machine on which `up` failed early has no service users yet, and pgrep refuses an unknown one. Only exit status 2 of
+# getent says that the user does not exist.
+no_such_user() {
+  local status=0
+  getent passwd "$1" >/dev/null || status=$?
+  [[ "${status}" == 2 ]]
 }
 
 # Per service user and address family: one rule rejects every packet that does not leave over lo, one rejects DNS
@@ -644,10 +665,10 @@ peer_check() {
   local height
   height="$(as_user "${cli[@]}" getblockcount 2>/dev/null || echo -1)"
   as_user "${cli[@]}" stop >/dev/null 2>&1 || true
-  if wait_for_end 120 -u "${USER_NAME}" -f -- "-datadir=${dir}( |\$)"; then
+  if wait_for_peer_end 120; then
     rm -rf "${dir}"
   else
-    echo "the second node still runs 120 s after its stop" >&2
+    echo "${dir} is not deleted" >&2
     result=1
   fi
   echo "{\"synced\":$([[ ${result} == 0 ]] && echo true || echo false),\"height\":${height},\"tip\":\"${peer_hash}\",\"peers\":${peers},\"invalidTips\":${invalid}}" \
@@ -732,6 +753,8 @@ smoke() {
   # The site that answers on the port may belong to a deployment with other directories.
   [[ -e "${STATE}" && -e "${SITE_STATE}" ]] || die "${STATE} and ${SITE_STATE} do not exist; start the site with up"
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
+  # peer_check starts with a new ${STATE}/peer; the second node of an earlier smoke may still write to the old one.
+  wait_for_peer_end 1 || die "${STATE}/peer is not deleted and nothing was tested; repeat smoke when that node has ended"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
   # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.
   local playwright
@@ -827,12 +850,13 @@ down() {
   pkill -u "${BACKEND_USER}" -f "dist/index.js" 2>/dev/null || true
   pkill -u "${ELECTRS_USER}" -x electrs 2>/dev/null || true
   if [[ -x "${CORE_BIN}/bitcoin-cli" ]] && node_cli stop 2>/dev/null; then
-    wait_for_end 120 -u "${USER_NAME}" || log "the node still runs 120 s after its stop"
+    wait_for_end 120 "the node" -u "${USER_NAME}" || log "the node has not ended by itself; it gets a signal now"
   fi
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done
   # Nothing is deleted under a process that still writes, and the next `up` finds the ports free.
   for user in "${SERVICE_USERS[@]}"; do
-    wait_for_end 60 -u "${user}" || die "a process of ${user} still runs; ${STATE} and ${SITE_STATE} are not deleted"
+    if no_such_user "${user}"; then continue; fi
+    wait_for_end 60 "a process of ${user}" -u "${user}" || die "${STATE} and ${SITE_STATE} are not deleted"
   done
   # No distro nginx either (an Ubuntu package install would have started it on 0.0.0.0:80).
   distro_nginx_off

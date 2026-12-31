@@ -114,8 +114,8 @@ NEW_UNITS=(waystone-v3-producer waystone-v3-status waystone-v3-backend waystone-
 ps -eo user,args | grep -E 'bitcoind|electrs|site.mjs|dist/index.js|nginx: master'   # users, paths, flags
 old_cli() { runuser -u waystone-explorer -- "$OLD_BIN/bitcoin-cli" -regtest -datadir="$OLD_NODE" -rpcport="$RPC_PORT" "$@"; }
 old_cli getblockhash 0          # 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206
-old_cli getblockcount           # write down
-old_cli getbestblockhash        # write down
+HEIGHT="$(old_cli getblockcount)"; echo "$HEIGHT"   # write down
+old_cli getblockhash "$HEIGHT"  # write down; the hash at this height, the producer may have mined on meanwhile
 sha256sum "$OLD_BIN"/*          # write down
 test ! -e "$NEW" && echo free   # free
 systemctl is-enabled "${OLD_UNITS[@]}"; systemctl is-active "${OLD_UNITS[@]}"   # write down; enabled, active
@@ -138,19 +138,45 @@ wait_for() { # SECONDS WHAT COMMAND...: repeats COMMAND once a second until it s
   echo "ok: $what"
 }
 node_up() { "$1" -rpcwait -rpcwaittimeout=10 -rpcclienttimeout=10 getblockcount; }   # old_cli or new_cli
-node_gone() { ! pgrep -f '^([^ ]*/)?bitcoind( |$)'; }
+node_gone() { # DATADIR: succeeds when no bitcoind of this data directory runs; else shows it, or why it cannot tell
+  local dir="${1:?data directory}" list line status=0
+  list="$(pgrep -af '^([^ ]*/)?bitcoind( |$)')" || status=$?
+  if ((status == 1)); then return 0; fi   # only 1 means that no process matches
+  if ((status != 0)); then echo "cannot tell: pgrep ended with exit status $status"; return 1; fi
+  while IFS= read -r line; do
+    case "$line " in
+      *" -datadir=$dir "*) echo "$line"; return 1 ;;
+      *" -datadir="*) ;;                      # the node of another directory
+      *) echo "$line"; return 1 ;;            # names no directory, so it can be the one meant
+    esac
+  done <<<"$list"
+}
 ```
 
-What they rely on, in Bitcoin Core 31.3:
+Compare the data directory of the old node first, while it runs; the waits for its end find it only by this text:
+
+```bash
+pgrep -af '^([^ ]*/)?bitcoind( |$)'   # every bitcoind of the host; write down
+node_gone "$OLD_NODE"                 # shows the line of the old node
+```
+
+When the second command shows nothing, or the line of another node, set `OLD_NODE` to exactly what stands behind
+`-datadir=` in the line of the old node and repeat it. A `bitcoind` without `-datadir=` in its line counts for every
+directory. When that is not the old node, a wait for an end cannot say `ok` while it runs: leave it alone, and take the end
+of the node meant from the list of the first command instead.
+
+What the helpers rely on, in Bitcoin Core 31.3:
 
 - `bitcoind -daemon` returns before the node answers RPC; a call right after it fails. `-daemonwait` returns only when the
-  start is complete (exit status 0) or has failed (1), and has no time limit.
+  start is complete (exit status 0) or has failed (1), and has no time limit; section 5 sets one with `timeout`.
 - `bitcoin-cli -rpcwait` repeats a call while the node cannot be reached or still loads, without a limit unless
   `-rpcwaittimeout` sets one. It does not repeat a refused login, which can happen for a moment while the node starts;
-  `wait_for` does. One try can take 10 seconds, so a wait can end that much after its bound.
+  `wait_for` does. One try of `node_up` can take about 20 seconds (10 for the connection, 10 for the answer), so a wait can
+  end that much after its bound.
 - `bitcoin-cli stop` returns when the shutdown begins, not when it is finished. While it ends the node has another process
-  name, so `pgrep bitcoind` already finds nothing; `node_gone` looks at the command line. It sees every `bitcoind` of
-  the host: `pgrep -af '^([^ ]*/)?bitcoind( |$)'` shows which one with its `-datadir`.
+  name, so `pgrep bitcoind` already finds nothing; `node_gone` looks at the command line. `wait_for` hides what it prints:
+  after a `TIMEOUT` call `node_gone` alone with the same directory. It shows the process with its ID, or that `pgrep`
+  failed; then nothing is known about the node, so do not go on before `pgrep` works.
 
 Also write down the commit of the release that runs now, the unit files or start commands of each service, the
 `WAYSTONE_*` settings of the producer (`WAYSTONE_SUBMIT_TOKEN_FILE`, `WAYSTONE_BLOCK_INTERVAL_S`), and keep a copy of all
@@ -213,7 +239,7 @@ for unit in "${OLD_UNITS[@]}"; do systemctl disable --now "$unit"; done
 systemctl is-enabled "${OLD_UNITS[@]}"   # disabled, for each
 systemctl is-active "${OLD_UNITS[@]}"    # inactive (or failed), for each; not active, activating or deactivating
 systemctl show -p Id,Result "${OLD_UNITS[@]}"   # success; see below for timeout
-wait_for 120 "no bitcoind runs" node_gone       # ok
+wait_for 120 "the old node has ended" node_gone "$OLD_NODE"   # ok
 ```
 
 `systemctl disable --now` waits until the processes of the unit have ended, but only as long as the unit's
@@ -222,9 +248,10 @@ the unit is `failed` with `Result=timeout`. For the old node that is no reason t
 before its end and reads the missing part again at its next start, so that start can take longer (section 9). Do not
 stop a node that a unit runs with `bitcoin-cli stop`: with `Restart=always` systemd starts it again.
 
-`TIMEOUT` here means that a `bitcoind` still runs: one that no unit in `OLD_UNITS` started, or a unit that started
-again. Do not start the new node then, it needs the same ports. Find the process with the `pgrep -af` of section 3, take
-it out of its start as below, end it with `kill <pid>` (a clean shutdown; never `kill -9`) and repeat the wait.
+`TIMEOUT` here means that the old node still runs: no unit in `OLD_UNITS` started it, or a unit started it again. Do not
+start the new node then, it needs the same ports. Find the process with `node_gone "$OLD_NODE"` and compare its line with
+the one written down in section 3, take it out of its start as below, end it with `kill <pid>` (a clean shutdown; never
+`kill -9`) and repeat the wait.
 
 `static` or `indirect` instead of `disabled` means that another unit or a timer starts it: disable that one too. A service
 that no systemd unit starts (cron, a script at boot) is taken out of its start the same way; write down what you changed.
@@ -238,10 +265,11 @@ leave the old directory as it is. It also refuses every link and every foreign f
 `$NEW` itself on the disk that has room. The flags of this network are:
 
 ```bash
-runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
+timeout -k 10 120 \
+  runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
   -waystoneexperimental=1 -txindex=1 -listen=1 -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 \
   -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="$RPC_PORT" -daemonwait
-echo "exit status $?"                    # 0
+echo "exit status $?"                    # 0; see below for 124 and 137
 new_cli() { runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoin-cli" -regtest -datadir="$NEW/node" -rpcport="$RPC_PORT" "$@"; }
 wait_for 60 "the new node answers" node_up new_cli   # ok
 new_cli getblockchaininfo
@@ -250,9 +278,22 @@ new_cli getblockcount
 ```
 
 With an empty directory the start takes seconds. Exit status 1 means that the node did not start and no longer runs; the
-reason is on the terminal or in `$NEW/node/regtest/debug.log`. When the command does not return within two minutes, read
-that log in a second shell. `TIMEOUT` after exit status 0 means that `new_cli` does not reach this node: compare `RPC_PORT`
-and the data directory.
+reason is on the terminal or in `$NEW/node/regtest/debug.log`. `TIMEOUT` after exit status 0 means that `new_cli` does not
+reach this node: compare `RPC_PORT` and the data directory.
+
+Exit status 124 or 137 means that the start was not complete after two minutes. `timeout` then ended only the command that
+waited; the node itself is a process of its own and may still run, with the directory and the ports. What the rest of the
+block shows does not count, also not an `ok`: a node that is only slow gets the stop as well and ends as soon as its start is
+complete. Do not start a second one and do not go back before it has ended:
+
+1. `node_gone "$NEW/node"` shows the process and its ID; compare the directory in its line. When it shows nothing, the node
+   has ended.
+2. When it still runs, end it: `new_cli stop` where RPC answers, otherwise `kill <pid>`; never `kill -9`, never a start with
+   `-reindex`.
+3. `wait_for 600 "the new node has ended" node_gone "$NEW/node"`. After `TIMEOUT` read `debug.log` and repeat the wait.
+
+Only after this `ok` read in `debug.log` what took so long, and start again, with a longer bound when the node was only
+slow, or go to section 9.
 
 Expected:
 
@@ -262,14 +303,14 @@ Expected:
 - `getblockcount` answers `0`.
 
 Make this command a new unit with a name of its own, here `waystone-v3-node`, and leave the old unit file as it is;
-a drop-in would change the old unit and close the way back. In the unit leave out `-daemonwait` and use `Type=exec`, so
-that systemd watches the node itself and does not wait for its start; set `TimeoutStopSec=600`, so that a long shutdown
-is not cut off; add no `-pid` option, the node accepts only its default. End the node started above before the unit
-starts:
+a drop-in would change the old unit and close the way back. In the unit leave out `timeout` and `-daemonwait`
+and use `Type=exec`, so that systemd watches the node itself and does not wait for its start; set `TimeoutStopSec=600`, so
+that a long shutdown is not cut off; add no `-pid` option, the node accepts only its default. End the node started above
+before the unit starts:
 
 ```bash
 new_cli stop
-wait_for 120 "the node started by hand has ended" node_gone &&   # ok, only then the unit starts
+wait_for 120 "the node started by hand has ended" node_gone "$NEW/node" &&   # ok, only then the unit starts
   systemctl enable --now waystone-v3-node &&
   wait_for 120 "the node of the unit answers" node_up new_cli   # ok, then repeat the three checks
 ```
@@ -428,12 +469,17 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each unit that exists
    systemctl is-active "${NEW_UNITS[@]}"    # inactive (or failed), for each
    new_cli stop                             # ends a node started by hand; "Could not connect" when none runs
-   wait_for 600 "no bitcoind runs" node_gone   # ok, only then go on
+   wait_for 600 "the new node has ended" node_gone "$NEW/node"   # ok, only then go on
+   node_gone "$OLD_NODE"                    # shows nothing, or an old node that still runs
    ```
 
    `TIMEOUT` means that a new node still runs and holds the ports. Do not start an old unit then. Find the process with
-   the `pgrep -af` of section 3; when its `debug.log` shows no shutdown, end it with `kill <pid>`, never with `kill -9`,
-   and repeat the wait.
+   `node_gone "$NEW/node"` and compare the directory in its line; when its `debug.log` shows no shutdown, end it with
+   `kill <pid>`, never with `kill -9`, and repeat the wait.
+
+   A line of the last command is the old node, not a new one. When its old unit is `active`, it was never stopped: leave it
+   as it is. Otherwise it is still ending: go on only after the `ok` of
+   `wait_for 600 "the old node has ended" node_gone "$OLD_NODE"`, or its unit would fail.
 
 2. Enable and start the old units, unchanged: first the node alone, and the others (producer, electrs, backend, status
    service) only when it answers. Undo what section 5 changed besides (a timer, cron). Give nginx its old roots and
