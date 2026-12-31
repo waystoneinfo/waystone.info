@@ -4,16 +4,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { decodeSegwitAddress, encodeSegwitAddress } from '../lib/bech32.mjs';
 import {
+  BLOCK_INTERVAL_S,
+  BURN_ADDRESS,
+  CHAIN,
   COMPARED_BIP,
+  DEFINITION,
+  DEFINITION_FORMAT,
   DRAFTS,
   EARLIER_RULES_COMMIT,
   GENESIS_HASH,
+  GENESIS_HEADER,
   GENESIS_TIME,
   HALVING_INTERVAL,
   INITIAL_SUBSIDY,
   MAGIC,
   NETWORK_NAME,
+  NODE_FLAGS,
   PINNED_ON,
   REQUIRED_BIPS,
   RULES_VERSION,
@@ -21,13 +29,24 @@ import {
   VERIFICATION,
 } from '../lib/network.mjs';
 import { esc, renderSite, unesc } from '../lib/pages.mjs';
+import { COINBASE_MATURITY } from '../lib/queue.mjs';
 import {
+  ANNEX_PREFIX,
+  BUDGET,
   COMPONENTS,
+  HASH_TYPES,
   KEY_TYPES,
   LEAF_VERSION,
   MAX_INITIAL_ELEMENT_BYTES,
   MAX_PATH_HASHES,
+  MAX_PUSH_BYTES,
+  OUTPUT,
+  PATH_HASH_BYTES,
+  SHRINCS_CONTEXT,
+  SIGNATURE_MESSAGE,
+  STATEFUL_SHRINCS_BYTES,
   STATELESS_SHRINCS_BYTES,
+  WALLET_PROFILE,
 } from '../lib/wayscript.mjs';
 
 const at = (path) => new URL(`../../${path}`, import.meta.url);
@@ -37,15 +56,18 @@ const PATCH = read('regtest-node/waystone-experimental-v31.3.patch');
 const PATCH_SHA256 = createHash('sha256')
   .update(readFileSync(at('regtest-node/waystone-experimental-v31.3.patch')))
   .digest('hex');
+const DEFINITION_SHA256 = createHash('sha256').update(readFileSync(at('sources.json'))).digest('hex');
 
-const files = renderSite({
+const values = {
   siteUrl: 'http://127.0.0.1:4080/',
   appUrl: 'http://localhost:3001/',
-  blockIntervalS: 30,
+  blockIntervalS: BLOCK_INTERVAL_S,
   corePatchSha256: PATCH_SHA256,
   brandingPatchSha256: 'b'.repeat(64),
+  definitionSha256: DEFINITION_SHA256,
   sourceRef: 'feat/x',
-});
+};
+const files = renderSite(values);
 // Every rendering of the page: the site has one language today, and a translation would be another path that ends so.
 const PAGES = Object.entries(files).filter(([path]) => path.endsWith('standard/index.html'));
 /** The text as a reader sees it: no tags, one space for any white space. */
@@ -61,25 +83,108 @@ const onEveryPage = (check) => {
   for (const [path, html] of PAGES) check(html, textOf(html), path);
 };
 
-test('lib/network.mjs has the pins, headers and results of ../sources.json', () => {
+/** The whole of ../sources.json as lib/ and the node patch say it: a value or a field in only one place fails. */
+function definitionOfLib() {
+  const without = ({ url, pullRequestUrl, ...rest }) => rest;
+  const [{ repository, commit }] = REQUIRED_BIPS;
+  return {
+    formatVersion: DEFINITION_FORMAT,
+    definition: DEFINITION,
+    network: NETWORK_NAME,
+    rulesVersion: RULES_VERSION,
+    verifiedAt: SOURCES_JSON.verifiedAt, // its day is PINNED_ON, see the test
+    chain: {
+      base: CHAIN,
+      rulesFromHeight: 0,
+      genesis: { hash: GENESIS_HASH, time: GENESIS_TIME, ...GENESIS_HEADER },
+      messageStart: MAGIC,
+      initialSubsidySats: INITIAL_SUBSIDY * 100_000_000,
+      halvingInterval: HALVING_INTERVAL,
+      coinbaseMaturity: COINBASE_MATURITY,
+    },
+    production: { blockIntervalSeconds: BLOCK_INTERVAL_S, burnAddress: BURN_ADDRESS },
+    policy: {
+      mempool: `Bitcoin Core ${SOURCES.core.version}, unchanged`,
+      relaysPaymentsToP2mr: true,
+      relaysSpendsOfP2mr: false,
+    },
+    output: OUTPUT,
+    controlBlock: { leafVersionBytes: 1, pathHashBytes: PATH_HASH_BYTES, maxPathHashes: MAX_PATH_HASHES },
+    leafVersion: LEAF_VERSION,
+    annexPrefix: ANNEX_PREFIX,
+    components: COMPONENTS.map(({ bit, keyBytes, ...rest }) => ({
+      bit: `0x${bit.toString(16).padStart(2, '0')}`,
+      publicKeyBytes: keyBytes,
+      ...rest,
+    })),
+    shrincs: {
+      statelessSignatureBytes: STATELESS_SHRINCS_BYTES,
+      statefulSignatureBytes: STATEFUL_SHRINCS_BYTES,
+      context: SHRINCS_CONTEXT,
+    },
+    keyTypes: KEY_TYPES.map(({ type, components, ...rest }) => ({ id: type, name: components, ...rest })),
+    hashTypes: HASH_TYPES,
+    signatureMessage: SIGNATURE_MESSAGE,
+    limits: { initialElementBytes: MAX_INITIAL_ELEMENT_BYTES, scriptPushBytes: MAX_PUSH_BYTES },
+    budget: BUDGET,
+    walletProfile: WALLET_PROFILE,
+    node: {
+      coreVersion: SOURCES.core.version,
+      coreUrl: SOURCES.core.url,
+      coreSha256: SOURCES.core.sha256,
+      patch: SOURCES.core.patch,
+      patchSha256: PATCH_SHA256,
+      option: NODE_FLAGS.find((flag) => flag.startsWith('-waystone')),
+      shrincsRepository: SOURCES.shrincs.name,
+      shrincsCommit: SOURCES.shrincs.commit,
+    },
+    drafts: Object.fromEntries(Object.entries(DRAFTS).map(([name, draft]) => [name, without(draft)])),
+    requiredBips: {
+      repository,
+      commit,
+      bips: REQUIRED_BIPS.map(({ bip, title, status, file }) => ({ bip, title, status, file })),
+    },
+    comparedBip: without(COMPARED_BIP),
+    verification: VERIFICATION,
+  };
+}
+
+test('../sources.json and lib/ say the same, field for field', () => {
+  assert.deepEqual(SOURCES_JSON, definitionOfLib());
   assert.equal(PINNED_ON, SOURCES_JSON.verifiedAt.slice(0, 10));
   assert.deepEqual(Object.keys(DRAFTS), Object.keys(SOURCES_JSON.drafts));
-  for (const [name, { url, pullRequestUrl, ...draft }] of Object.entries(DRAFTS)) {
-    assert.deepEqual(draft, SOURCES_JSON.drafts[name], name);
+  for (const { url, pullRequestUrl, ...draft } of Object.values(DRAFTS)) {
     assert.equal(pullRequestUrl, `https://github.com/${draft.repository}/pull/${draft.pullRequest}`);
     assert.equal(url, `https://github.com/${draft.repository}/blob/${draft.commit}/${draft.file}`);
   }
-  const { repository, commit, bips } = SOURCES_JSON.requiredBips;
-  assert.deepEqual(
-    REQUIRED_BIPS.map(({ url, ...bip }) => bip),
-    bips.map((bip) => ({ ...bip, repository, commit })),
-  );
-  const { url, ...compared } = COMPARED_BIP;
-  assert.deepEqual(compared, SOURCES_JSON.comparedBip);
   for (const bip of [...REQUIRED_BIPS, COMPARED_BIP]) {
+    assert.deepEqual([bip.repository, bip.commit], [REQUIRED_BIPS[0].repository, REQUIRED_BIPS[0].commit]);
     assert.equal(bip.url, `https://github.com/${bip.repository}/blob/${bip.commit}/${bip.file}`);
   }
-  assert.deepEqual(VERIFICATION, SOURCES_JSON.verification);
+});
+
+test('the derived values of ../sources.json follow from the others', () => {
+  const { output, walletProfile, keyTypes, production, limits } = SOURCES_JSON;
+  // OP_2 and the push, and the first characters of an address of that version.
+  assert.equal(output.scriptPubKeyPrefix, Buffer.of(0x50 + output.witnessVersion, output.programBytes).toString('hex'));
+  for (const byte of [0x00, 0xff]) {
+    const address = encodeSegwitAddress(output.hrp, output.witnessVersion, new Uint8Array(output.programBytes).fill(byte));
+    assert.ok(address.startsWith(output.addressPrefix), address);
+  }
+  assert.equal(decodeSegwitAddress(production.burnAddress, output.hrp).version, 0);
+
+  // The script of the wallet profile: OP_PUSHDATA1, the length of the key, the key, OP_CHECKSIG.
+  const key = keyTypes.find(({ id }) => id === walletProfile.keyType);
+  assert.equal(walletProfile.scriptPrefix, Buffer.of(0x4c, key.publicKeyBytes).toString('hex'));
+  assert.equal(walletProfile.scriptBytes, 2 + key.publicKeyBytes + 1);
+  assert.equal(`0x${walletProfile.controlBlock}`, SOURCES_JSON.leafVersion);
+  assert.ok(SOURCES_JSON.hashTypes.includes(walletProfile.hashType));
+  // Every signature fits into an element, and the witness pays for the signature.
+  for (const { signatureBytes } of keyTypes) assert.ok(signatureBytes <= limits.initialElementBytes);
+  assert.ok(key.signatureBytes + walletProfile.scriptBytes >= key.cost);
+  // The payments of the fixtures use the profile.
+  const { keyType, publicKey } = JSON.parse(read('fixtures/spends.json'));
+  assert.deepEqual([keyType, publicKey.length / 2], [Number(walletProfile.keyType), key.publicKeyBytes]);
 });
 
 test('the BIPs listed as required are exactly the numbers in the Requires lines that are no draft of the list', () => {
@@ -96,8 +201,10 @@ test('the node patch enforces what lib/ says: drafts, rules version, chain, limi
     Object.entries(DRAFTS).map(([name, { commit }]) => [name, commit]),
   );
 
-  const [time, coins] = inPatch(' *genesis = CreateGenesisBlock\\((\\d+), 1, 0x207fffff, 1, (\\d+) \\* COIN\\);');
-  assert.deepEqual([Number(time), Number(coins)], [GENESIS_TIME, INITIAL_SUBSIDY]);
+  const genesis = inPatch(' *genesis = CreateGenesisBlock\\((\\d+), (\\d+), 0x([0-9a-f]{8}), (\\d+), (\\d+) \\* COIN\\);');
+  const { version, bits, nonce, merkleRoot } = GENESIS_HEADER;
+  assert.deepEqual(genesis, [GENESIS_TIME, nonce, bits, version, INITIAL_SUBSIDY].map(String));
+  assert.equal(inPatch(' *assert\\(genesis\\.hashMerkleRoot == uint256\\{"([0-9a-f]{64})"\\}\\);')[0], merkleRoot);
   assert.equal(inPatch(' *assert\\(consensus\\.hashGenesisBlock == uint256\\{"([0-9a-f]{64})"\\}\\);')[0], GENESIS_HASH);
   assert.equal(Number(inPatch(' *consensus\\.nSubsidyHalvingInterval = (\\d+);')[0]), HALVING_INTERVAL);
   assert.equal([0, 1, 2, 3].map((i) => inPatch(` *pchMessageStart\\[${i}\\] = 0x(..);`)[0]).join(''), MAGIC);
@@ -129,6 +236,66 @@ test('the node patch enforces what lib/ says: drafts, rules version, chain, limi
   assert.deepEqual(KEY_TYPES.map(({ type }) => Number(type)), defined);
 });
 
+test('the node patch enforces what lib/ says: output, SHRINCS sizes and context, hash types, message, budget', () => {
+  assert.equal(Number(inPatch('inline constexpr size_t P2MR_PROGRAM_SIZE\\{(\\d+)\\};')[0]), OUTPUT.programBytes);
+  assert.equal(Number(inPatch('inline constexpr size_t P2MR_NODE_SIZE\\{(\\d+)\\};')[0]), PATH_HASH_BYTES);
+  assert.equal(
+    Number(inPatch(' {4}\\} else if \\(witversion == (\\d+) && program\\.size\\(\\) == waystone::P2MR_PROGRAM_SIZE')[0]),
+    OUTPUT.witnessVersion,
+  );
+
+  // The sizes in the header of the SHRINCS library, which the node compiles.
+  const size = (name) => Number(inPatch(`#define SHRINCS_${name} +(\\d+)`)[0]);
+  assert.equal(size('SL_SIG_BYTES'), STATELESS_SHRINCS_BYTES);
+  assert.deepEqual({ min: size('SF_SIG_BYTES_MIN'), max: size('SF_SIG_BYTES_MAX') }, { ...STATEFUL_SHRINCS_BYTES });
+  assert.equal(size('PUBKEY_BYTES'), COMPONENTS.find(({ name }) => name === 'SHRINCS').keyBytes);
+  const [length, characters] = inPatch(' {4}static constexpr unsigned char CTX\\[(\\d+)\\]\\{([^}]+)\\};');
+  assert.equal(characters.replace(/[', ]/g, ''), SHRINCS_CONTEXT);
+  assert.equal(Number(length), SHRINCS_CONTEXT.length);
+
+  const [a, b, c, d] = inPatch(
+    ' {4}if \\(!\\(\\(hash_type >= (0x..) && hash_type <= (0x..)\\) \\|\\| \\(hash_type >= (0x..) && hash_type <= (0x..)\\)\\)\\) return false;',
+  ).map(Number);
+  assert.deepEqual(
+    HASH_TYPES.map(Number),
+    Array.from({ length: 256 }, (_, type) => type).filter((type) => (type >= a && type <= b) || (type >= c && type <= d)),
+  );
+
+  assert.equal(Number(inPatch(' {4}static constexpr uint8_t EPOCH = (\\d+);')[0]), Number(SIGNATURE_MESSAGE.epoch));
+  assert.equal(inPatch('static const HashWriter HASHER_TAPLEAFPATH\\{TaggedHash\\("(\\w+)"\\)\\};')[0], SIGNATURE_MESSAGE.leafPathTag);
+  assert.equal(inPatch('static const HashWriter HASHER_TAPCOMBINE\\{TaggedHash\\("(\\w+)"\\)\\};')[0], SIGNATURE_MESSAGE.combineTag);
+  // The tag of the message is the one Bitcoin Core has already: a line of context in the patch.
+  assert.ok(PATCH.includes(`HASHER_TAPSIGHASH{TaggedHash("${SIGNATURE_MESSAGE.tag}")}`));
+  inPatch(' {4}HashWriter ss\\{HASHER_TAPSIGHASH\\};');
+
+  // The budget starts at the serialized witness, with nothing added; an unknown key type returns before any cost.
+  const [added = '0'] = inPatch(' {8}execdata\\.m_validation_weight_left = ::GetSerializeSize\\(witness\\.stack\\)(?: \\+ (\\w+))?;');
+  assert.equal(Number(added), BUDGET.added);
+  const checksig = /^\+static bool EvalChecksigWayscript[\s\S]*?^\+\}$/m.exec(PATCH)[0];
+  assert.ok(checksig.indexOf('return true; // An unknown key type costs nothing') < checksig.indexOf('m_validation_weight_left -= cost'));
+  assert.equal(BUDGET.unknownKeyTypeCost, 0);
+  // The limit of a push is Bitcoin Core's own; the patch names it in the text of an error.
+  assert.equal(Number(inPatch(' {12}return "Opcode reads or copies an element larger than (\\d+) bytes in Wayscript";')[0]), MAX_PUSH_BYTES);
+});
+
+test('the SHRINCS library, Bitcoin Core and the producer are the ones that ../sources.json names', () => {
+  const { node, production } = SOURCES_JSON;
+  const readme = read('regtest-node/README.md');
+  const [, short] = /`21Fruits\/shrincs-c@([0-9a-f]{7,40})`/.exec(readme);
+  assert.ok(node.shrincsCommit.startsWith(short), short);
+  assert.ok(readme.includes(`| \`bitcoin-${node.coreVersion}.tar.gz\` | \`${node.coreSha256}\` |`));
+  // The hashes of its files in that README are those of the files in the patch.
+  for (const name of ['LICENSE', 'sha256.c', 'sha256.h', 'shrincs.c', 'shrincs.h']) {
+    const path = `src/waystone/shrincs/${name}`;
+    const [, lines, body] = new RegExp(`^\\+\\+\\+ b/${path.replaceAll('.', '\\.')}\\n@@ -0,0 \\+1,(\\d+) @@\\n((?:\\+.*\\n)+)`, 'm').exec(PATCH);
+    const content = body.replace(/^\+/gm, '');
+    assert.equal(content.split('\n').length - 1, Number(lines), path);
+    const hash = createHash('sha256').update(content).digest('hex');
+    assert.ok(readme.includes(`| \`${path}\` | \`${hash}\` |`), `${path}: ${hash}`);
+  }
+  assert.match(read('site/run-site.sh'), new RegExp(`^BLOCK_INTERVAL_S="\\$\\{WAYSTONE_BLOCK_INTERVAL_S:-${production.blockIntervalSeconds}\\}"$`, 'm'));
+});
+
 test('the recorded results belong to this node patch, and to the vectors and cases of the repository', () => {
   assert.equal(PATCH_SHA256, VERIFICATION.patchSha256, 'the node patch changed: record a new run in ../sources.json');
   assert.ok(read('regtest-node/README.md').includes(PATCH_SHA256));
@@ -157,6 +324,55 @@ test('/standard/: the status comes first, in plain words, without an endorsement
     }
     assert.ok(!/(endorsed|approved|accepted|backed|supported|recommended) by|official/i.test(text.split('Built from')[0]), path);
   });
+});
+
+test('/standard/ says that it is the definition, where its machine-readable form is, and how a copy is pinned', () => {
+  const commit = 'a'.repeat(40);
+  const release = renderSite({ ...values, sourceRef: commit });
+  onEveryPage((html, text, path) => {
+    for (const words of [
+      'waystoneinfo/waystone.info alone defines the standard of this network',
+      'Wallets, services and libraries follow it',
+      'define no rule, version or chain parameter of their own',
+      'this definition is right',
+      'without network access',
+      'are stable',
+      DEFINITION.data,
+      DEFINITION.build,
+      `SHA-256 ${DEFINITION_SHA256}`,
+    ]) {
+      assert.ok(text.includes(words), `${path}: ${words}`);
+    }
+    for (const file of ['sources', 'build']) assert.ok(html.includes(`href="/standard/${file}.json"`), `${path}: ${file}`);
+    assert.ok(text.includes('built from no named commit'), path);
+    assert.ok(release[path].includes(`href="${SOURCES.repository.url}/blob/${commit}/${DEFINITION.file}"`), path);
+  });
+  // The links of the page lead to the stable addresses once the site is the public one.
+  assert.equal(new URL('/standard/sources.json', DEFINITION.page).href, DEFINITION.data);
+  assert.equal(new URL('/standard/build.json', DEFINITION.page).href, DEFINITION.build);
+  const build = { formatVersion: 1, data: DEFINITION.data, sha256: DEFINITION_SHA256, repository: SOURCES.repository.name, file: 'harness/sources.json' };
+  assert.deepEqual(JSON.parse(files['standard/build.json']), { ...build, commit: null });
+  assert.deepEqual(JSON.parse(release['standard/build.json']), { ...build, commit });
+});
+
+test('the site serves ../sources.json itself, as cacheable JSON at the stable address', () => {
+  const script = read('site/run-site.sh');
+  const render = /^render_site\(\) \{([\s\S]*?)^\}/m.exec(script)[1];
+  assert.match(render, /DEFINITION_SHA256="\$\(sha256sum "\$\{HERE\}\/\.\.\/sources\.json" \| cut -d' ' -f1\)"/);
+  // After the rendering, which makes the directory.
+  assert.ok(render.indexOf('site_cmd render') < render.indexOf('cp "${HERE}/../sources.json" "${WWW}/standard/sources.json"'));
+  for (const file of ['sources', 'build']) {
+    const location = new RegExp(`^ {4}location = /standard/${file}\\.json \\{\\n([\\s\\S]*?)^ {4}\\}$`, 'm').exec(read('site/nginx.conf.in'));
+    assert.ok(location, file);
+    for (const line of [
+      'root @WWW@;',
+      'default_type application/json;',
+      'add_header Cache-Control "public, max-age=300" always;',
+      'add_header X-Content-Type-Options nosniff always;',
+    ]) {
+      assert.ok(location[1].includes(line), `${file}: ${line}`);
+    }
+  }
 });
 
 test('/standard/: every text with its number, status, pull request, commit and pin date', () => {
@@ -193,10 +409,10 @@ test('/standard/: every text with its number, status, pull request, commit and p
 test('/standard/: the rules, the seven key types and the own decisions show the values of lib/', () => {
   onEveryPage((html, text, path) => {
     const [rules, own] = html.split('What this network decided itself');
-    for (const { type, publicKeyBytes, signatureBytes } of KEY_TYPES) {
+    for (const { type, publicKeyBytes, signatureBytes, cost } of KEY_TYPES) {
       assert.match(
         rules,
-        new RegExp(`<td><code>${type}</code></td><td>[^<]+</td><td>${publicKeyBytes} bytes</td><td>${signatureBytes} bytes</td>`),
+        new RegExp(`<td><code>${type}</code></td><td>[^<]+</td><td>${publicKeyBytes} bytes</td><td>${signatureBytes} bytes</td><td>${cost}</td>`),
         `${path}: ${type}`,
       );
     }
@@ -207,10 +423,17 @@ test('/standard/: the rules, the seven key types and the own decisions show the 
       `${MAX_INITIAL_ELEMENT_BYTES} bytes`,
       ...COMPONENTS.filter(({ cost }) => cost).map(({ name, cost }) => `${cost} for ${name}`),
       `${STATELESS_SHRINCS_BYTES} when stateless`,
+      `${STATEFUL_SHRINCS_BYTES.min} to ${STATEFUL_SHRINCS_BYTES.max} bytes`,
+      `<code>${OUTPUT.scriptPubKeyPrefix}…</code>`,
+      `<code>${OUTPUT.addressPrefix}</code>`,
+      `<code>${ANNEX_PREFIX}</code>`,
+      `more than ${MAX_PUSH_BYTES} bytes`,
+      HASH_TYPES.map((type) => `<code>${type}</code>`).join(', '),
+      ...[SHRINCS_CONTEXT, ...Object.values(SIGNATURE_MESSAGE)].map((value) => `<code>${value}</code>`),
     ]) {
       assert.ok(rules.includes(value), `${path}: ${value}`);
     }
-    assert.match(textOf(own), /not part of the drafts/, path);
+    assert.match(textOf(own), /part of the definition but not of the drafts/, path);
     for (const value of [
       GENESIS_HASH,
       '2026-12-31',
@@ -218,8 +441,16 @@ test('/standard/: the rules, the seven key types and the own decisions show the 
       `<code>${MAGIC}</code>`,
       `${INITIAL_SUBSIDY} test coins`,
       `every ${HALVING_INTERVAL} blocks`,
+      `<code>${GENESIS_HEADER.bits}</code>`,
+      GENESIS_HEADER.merkleRoot,
+      `after\n${COINBASE_MATURITY} blocks`,
       'every 30 seconds',
-      '<code>0x43</code> (secp256k1 + secp521r1 + SHRINCS)',
+      BURN_ADDRESS,
+      '<code>0x43</code> (secp256k1 + secp521r1 + SHRINCS), a public key of 147 bytes',
+      '<code>4c93 &lt;public key&gt; ac</code>',
+      '5973 bytes, cost 5958, hash type <code>0x01</code>',
+      `always ${WALLET_PROFILE.shrincsSignatures} (${STATELESS_SHRINCS_BYTES} bytes)`,
+      'Where this network differs from the drafts or narrows them',
       SOURCES.shrincs.commit,
       'no known deviation',
     ]) {

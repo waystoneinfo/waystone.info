@@ -4,7 +4,7 @@
 // disposable test address.
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BURN_ADDRESS, PORTS } from './network.mjs';
+import { BLOCK_INTERVAL_S, BURN_ADDRESS, PORTS } from './network.mjs';
 import { brandExplorerIndex, renderSite } from './pages.mjs';
 import { createProducer, createProducerServer } from './producer.mjs';
 import { nextSubsidySats, requireNetworkNode } from './node-check.mjs';
@@ -34,7 +34,7 @@ export function intEnv(env, name, fallback, min, max) {
 }
 
 const siteUrl = (env) => env.WAYSTONE_SITE_URL || `http://127.0.0.1:${PORTS.site}/`;
-const blockIntervalS = (env) => intEnv(env, 'WAYSTONE_BLOCK_INTERVAL_S', 30, 0, 3600);
+const blockIntervalS = (env) => intEnv(env, 'WAYSTONE_BLOCK_INTERVAL_S', BLOCK_INTERVAL_S, 0, 3600);
 
 function writePrivate(file, text) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -158,6 +158,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
         blockIntervalS: blockIntervalS(env),
         corePatchSha256: env.CORE_PATCH_SHA256,
         brandingPatchSha256: env.BRANDING_PATCH_SHA256,
+        definitionSha256: env.DEFINITION_SHA256,
         sourceRef: env.WAYSTONE_SOURCE_REF || 'develop',
       });
       for (const [path, content] of Object.entries(files)) {

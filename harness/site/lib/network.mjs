@@ -19,6 +19,29 @@ export const HALVING_INTERVAL = 210_000;
 /** nTime of the genesis block (Unix seconds) and the subsidy of the first blocks in coins. */
 export const GENESIS_TIME = 1_798_675_200;
 export const INITIAL_SUBSIDY = 50;
+/** The rest of the genesis header; its Merkle root is that of Bitcoin Core's own genesis coinbase, unchanged. */
+export const GENESIS_HEADER = Object.freeze({
+  version: 1,
+  bits: '207fffff',
+  nonce: 1,
+  merkleRoot: '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b',
+});
+/** The seconds between two blocks of the public network (the default of the producer and of run-site.sh). */
+export const BLOCK_INTERVAL_S = 30;
+
+/**
+ * The public addresses of the definition of the standard. They are stable: followers link to them. `file` in `repository`
+ * is what `data` serves, byte for byte; `build` names the commit and the SHA-256 of the served file.
+ */
+export const DEFINITION = Object.freeze({
+  page: 'https://waystone.info/standard/',
+  data: 'https://waystone.info/standard/sources.json',
+  build: 'https://waystone.info/standard/build.json',
+  repository: 'waystoneinfo/waystone.info',
+  file: 'harness/sources.json',
+});
+/** The version of the form of ../sources.json: it grows when a field goes away or changes its meaning. */
+export const DEFINITION_FORMAT = 1;
 
 // The files under lib/ run without ../sources.json (run-site.sh installs only bin/ and lib/), so the pins stand here a
 // second time; test/node-check.test.mjs and test/standard.test.mjs check that both are equal.

@@ -89,6 +89,22 @@ http {
     location ^~ /docs/ { root @WWW@; }
     location ^~ /network/ { root @WWW@; }
     location ^~ /standard/ { root @WWW@; }
+    # The machine-readable definition of the standard and its commit: stable addresses, so their type and caching are fixed
+    # here. A location with its own add_header has none of the server's, so nosniff stands here again.
+    location = /standard/sources.json {
+      root @WWW@;
+      types { }
+      default_type application/json;
+      add_header Cache-Control "public, max-age=300" always;
+      add_header X-Content-Type-Options nosniff always;
+    }
+    location = /standard/build.json {
+      root @WWW@;
+      types { }
+      default_type application/json;
+      add_header Cache-Control "public, max-age=300" always;
+      add_header X-Content-Type-Options nosniff always;
+    }
     location ^~ /node/ { root @WWW@; default_type text/plain; }
     location ^~ /licenses/ { root @WWW@; default_type text/plain; }
     location ^~ /site-assets/ { root @WWW@; }

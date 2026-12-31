@@ -508,7 +508,10 @@ render_site() {
   WAYSTONE_SITE_URL="${SITE_URL}" WAYSTONE_APP_URL="${APP_URL}" WAYSTONE_BLOCK_INTERVAL_S="${BLOCK_INTERVAL_S}" \
     CORE_PATCH_SHA256="$(sha256sum "${CORE_PATCH}" | cut -d' ' -f1)" \
     BRANDING_PATCH_SHA256="$(sha256sum "${BRANDING_PATCH}" | cut -d' ' -f1)" \
+    DEFINITION_SHA256="$(sha256sum "${HERE}/../sources.json" | cut -d' ' -f1)" \
     site_cmd render "${WWW}" >/dev/null
+  # The definition of the standard, byte for byte: its followers compare the hash with the file of the repository.
+  cp "${HERE}/../sources.json" "${WWW}/standard/sources.json"
   cp "${CORE_PATCH}" "${WWW}/node/"
   cp "${BRANDING_PATCH}" "${WWW}/licenses/"
   cp "${HERE}/LICENSES.md" "${WWW}/licenses/LICENSES.md"

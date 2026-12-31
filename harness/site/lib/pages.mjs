@@ -6,9 +6,12 @@ import {
   BURN_ADDRESS,
   CHAIN,
   COMPARED_BIP,
+  DEFINITION,
+  DEFINITION_FORMAT,
   DRAFTS,
   EARLIER_RULES_COMMIT,
   GENESIS_HASH,
+  GENESIS_HEADER,
   GENESIS_TIME,
   HALVING_INTERVAL,
   HRP,
@@ -24,13 +27,23 @@ import {
   SOURCES,
   VERIFICATION,
 } from './network.mjs';
+import { COINBASE_MATURITY } from './queue.mjs';
 import {
+  ANNEX_PREFIX,
   COMPONENTS,
+  HASH_TYPES,
   KEY_TYPES,
   LEAF_VERSION,
   MAX_INITIAL_ELEMENT_BYTES,
   MAX_PATH_HASHES,
+  MAX_PUSH_BYTES,
+  OUTPUT,
+  PATH_HASH_BYTES,
+  SHRINCS_CONTEXT,
+  SIGNATURE_MESSAGE,
+  STATEFUL_SHRINCS_BYTES,
   STATELESS_SHRINCS_BYTES,
+  WALLET_PROFILE,
 } from './wayscript.mjs';
 
 export function esc(value) {
@@ -102,17 +115,17 @@ const columns = (head, rows) =>
   `<div class="wide"><table><tr>${head.map((cell) => `<th>${esc(cell)}</th>`).join('')}</tr>${rows
     .map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`)
     .join('')}</table></div>`;
-const pre =(text) => `<pre>${esc(text)}</pre>`;
+const pre = (text) => `<pre>${esc(text)}</pre>`;
 const draftsTable = () =>
   table(
     Object.values(DRAFTS).map(({ title, commit, url }) => [title, `<a href="${esc(url)}">${esc(url)}</a> (${code(commit)})`]),
   );
 const keyTypesTable = () =>
-  `<table><tr><th>Key type</th><th>Signatures required</th><th>Public key</th><th>Signature</th></tr>${KEY_TYPES.map(
+  `<table><tr><th>Key type</th><th>Signatures required</th><th>Public key</th><th>Signature</th><th>Cost</th></tr>${KEY_TYPES.map(
     (key) =>
       `<tr><td>${code(key.type)}</td><td>${esc(key.components)}</td><td>${key.publicKeyBytes} bytes</td><td>${
         key.signatureBytes
-      } bytes</td></tr>`,
+      } bytes</td><td>${key.cost}</td></tr>`,
   ).join('')}</table>`;
 
 function docs(v) {
@@ -214,7 +227,8 @@ define, and what this network decided itself: <a href="/standard/">the standard 
 ${draftsTable()}
 <h2>Key types of Wayscript</h2>
 <p>The first byte of a public key names the signature schemes; all of them have to sign. The sizes include the key type
-byte and the hash type byte and count a stateless SHRINCS signature (a stateful one is shorter). Any other first byte is
+byte and the hash type byte and count a stateless SHRINCS signature (a stateful one is shorter). The cost is what one
+signature takes from the budget of its input, which is the size of the witness. Any other first byte is
 an unknown key type: every non-empty signature succeeds.</p>
 ${keyTypesTable()}
 <p>Key type ${code('0x01')} (secp256k1 alone) is valid, but the drafts recommend that every spending path requires at
@@ -222,7 +236,25 @@ least one secp521r1 or SHRINCS signature.</p>`,
   });
 }
 
-/** Which texts the network implements, at which commits, with what of its own. Every value comes from lib/. */
+/** The commit of the site build, when WAYSTONE_SOURCE_REF names one. */
+const sourceCommit = (v) => (/^[0-9a-f]{40}$/.test(v.sourceRef) ? v.sourceRef : null);
+
+/** What stands beside the served ../sources.json, because no file can hold its own hash or the commit that contains it. */
+const definitionBuild = (v) =>
+  `${JSON.stringify(
+    {
+      formatVersion: DEFINITION_FORMAT,
+      data: DEFINITION.data,
+      sha256: v.definitionSha256,
+      repository: DEFINITION.repository,
+      file: DEFINITION.file,
+      commit: sourceCommit(v),
+    },
+    null,
+    2,
+  )}\n`;
+
+/** The definition of the standard: the texts, their commits, the rules, and what is the network's own. Values from lib/. */
 function standard(v) {
   const { core, shrincs, repository } = SOURCES;
   const { waystone, wayscript, secp521r1_schnorr: secp521r1 } = DRAFTS;
@@ -231,7 +263,8 @@ function standard(v) {
   const passed = ({ passed, total }) => `${passed} of ${total}`;
   const run = VERIFICATION;
   const [secp256k1Part, secp521r1Part, shrincsPart] = COMPONENTS;
-  const walletKey = KEY_TYPES.at(-1);
+  const walletKey = KEY_TYPES.find(({ type }) => type === WALLET_PROFILE.keyType);
+  const commit = sourceCommit(v);
 
   const texts = Object.entries(DRAFTS).map(([name, draft]) => [
     `${esc(draft.title)}<br>${code(name)}`,
@@ -259,8 +292,9 @@ function standard(v) {
   const rules = [
     [
       'Output and address',
-      `Witness version 2 with a 32-byte program (${code('OP_2 <32 bytes>')}). The program is the Merkle root of a tree of
-scripts; there is no key path. The address is bech32m, here ${code(`${HRP}1z…`)}. An output that only looks similar
+      `Witness version ${OUTPUT.witnessVersion} with a ${OUTPUT.programBytes}-byte program (${code('OP_2 <32 bytes>')}, in
+hex ${code(`${OUTPUT.scriptPubKeyPrefix}…`)}). The program is the Merkle root of a tree of scripts; there is no key path. The
+address is ${OUTPUT.addressEncoding} with the prefix ${code(HRP)}, so it starts with ${code(OUTPUT.addressPrefix)}. An output that only looks similar
 (wrapped in P2SH, or with a program of another length) is not P2MR and gets no protection from these rules.`,
       [
         [waystone, 'specification', 'Waystone, Specification'],
@@ -269,9 +303,9 @@ scripts; there is no key path. The address is bech32m, here ${code(`${HRP}1z…`
     ],
     [
       'Control block',
-      `One byte for the leaf version, then 0 to ${MAX_PATH_HASHES} hashes of 32 bytes: the path from the script to the
-Merkle root. The witness ends with the script and the control block, behind them only an optional annex (first byte
-${code('0x50')}).`,
+      `One byte for the leaf version, then 0 to ${MAX_PATH_HASHES} hashes of ${PATH_HASH_BYTES} bytes: the path from the
+script to the Merkle root. The witness ends with the script and the control block, behind them only an optional annex (first
+byte ${code(ANNEX_PREFIX)}).`,
       [[waystone, 'specification', 'Waystone, Specification']],
     ],
     [
@@ -287,9 +321,9 @@ succeeds without running the script.`,
     [
       'Script rules',
       `The rules of BIP 342 with the changes of the draft. An element of the initial stack may have up to
-${MAX_INITIAL_ELEMENT_BYTES} bytes, so that a SHRINCS signature fits. An element of more than 520 bytes can only be moved,
+${MAX_INITIAL_ELEMENT_BYTES} bytes, so that a SHRINCS signature fits. An element of more than ${MAX_PUSH_BYTES} bytes can only be moved,
 dropped, measured with ${code('OP_SIZE')} or used by a signature opcode; an opcode that reads or copies it fails. A push
-in the script stays limited to 520 bytes.`,
+in the script stays limited to ${MAX_PUSH_BYTES} bytes.`,
       [[wayscript, 'script-execution', 'Wayscript, Script Execution']],
     ],
     [
@@ -310,10 +344,11 @@ empty.`,
     [
       'Signatures',
       `The component signatures in the order of the keys, then one byte for the hash type, which is always there:
-${['0x01', '0x02', '0x03', '0x81', '0x82', '0x83'].map(code).join(', ')}. The first scheme signs the signature message; each
-later one signs a hash of the message before it and of the signature before it (tag ${code('TapCombine')}). SHRINCS gets
-the context ${code('bitcoin0')}. An empty signature is a failed check; one that is not empty and not valid fails the
-script.`,
+${HASH_TYPES.map(code).join(', ')}. The first scheme signs the signature message; each
+later one signs a hash of the message before it and of the signature before it (tag ${code(SIGNATURE_MESSAGE.combineTag)}).
+SHRINCS gets the context ${code(SHRINCS_CONTEXT)}; its signature is stateless (${STATELESS_SHRINCS_BYTES} bytes) or stateful
+(${STATEFUL_SHRINCS_BYTES.min} to ${STATEFUL_SHRINCS_BYTES.max} bytes). An empty signature is a failed check; one that is not
+empty and not valid fails the script.`,
       [
         [wayscript, 'script-execution', 'Wayscript, Script Execution'],
         [secp521r1, 'verification', 'secp521r1 Schnorr, Verification'],
@@ -322,9 +357,9 @@ script.`,
     ],
     [
       'Signature message',
-      `Hashed with the tag ${code('TapSighash')} as in BIP 341 and 342, but with epoch ${code('0x01')} and with other
-data: it covers the annexes of all P2MR inputs (with ${code('ANYONECANPAY')} only that of the input itself), the leaf with
-its path in the tree, and the whole public key with its first byte.`,
+      `Hashed with the tag ${code(SIGNATURE_MESSAGE.tag)} as in BIP 341 and 342, but with epoch ${code(SIGNATURE_MESSAGE.epoch)}
+and with other data: it covers the annexes of all P2MR inputs (with ${code('ANYONECANPAY')} only that of the input itself),
+the leaf with its path in the tree (tag ${code(SIGNATURE_MESSAGE.leafPathTag)}), and the whole public key with its first byte.`,
       [[wayscript, 'signature-message', 'Wayscript, Signature Message']],
     ],
     [
@@ -344,10 +379,21 @@ several.`,
     ],
     [
       'Genesis block',
-      `${code(GENESIS_HASH)}, time ${esc(new Date(GENESIS_TIME * 1000).toISOString().slice(0, 10))} (${GENESIS_TIME})`,
+      `${code(GENESIS_HASH)}, time ${esc(new Date(GENESIS_TIME * 1000).toISOString().slice(0, 10))} (${GENESIS_TIME}),
+version ${GENESIS_HEADER.version}, bits ${code(GENESIS_HEADER.bits)}, nonce ${GENESIS_HEADER.nonce}, Merkle root
+${code(GENESIS_HEADER.merkleRoot)} (the genesis coinbase of Bitcoin Core, unchanged)`,
     ],
     ['Message start', code(MAGIC)],
-    ['Subsidy', `${INITIAL_SUBSIDY} test coins for each block, halved every ${HALVING_INTERVAL} blocks`],
+    [
+      'Subsidy',
+      `${INITIAL_SUBSIDY} test coins for each block, halved every ${HALVING_INTERVAL} blocks; a coinbase can be spent after
+${COINBASE_MATURITY} blocks`,
+    ],
+    [
+      'Ports',
+      `not part of the definition: the network publishes no P2P address, and a node may use any port. This site’s own node
+listens only on its own machine`,
+    ],
     [
       'Rules version',
       `${RULES_VERSION}: the network’s own count of its rule sets. No draft has such a number`,
@@ -364,13 +410,9 @@ are relayed, spends of P2MR outputs are non-standard and reach the chain only in
     ],
     [
       'Block production',
-      `one producer of this site makes a block every ${esc(v.blockIntervalS)} seconds; its coins go to an address that
-nobody can spend from`,
-    ],
-    [
-      'Key type of the DFX wallet',
-      `${code(walletKey.type)} (${esc(walletKey.components)}) in a tree of one leaf, with stateless SHRINCS signatures
-(${STATELESS_SHRINCS_BYTES} bytes). The nodes accept all ${KEY_TYPES.length} key types, and stateful SHRINCS signatures too`,
+      `one producer of this site makes a block every ${esc(v.blockIntervalS)} seconds; its coins go to ${code(BURN_ADDRESS)},
+an address that nobody can spend from. It takes spends of P2MR outputs only from a private queue, so there is no public way
+to hand one in`,
     ],
     [
       'Libraries in the node',
@@ -382,12 +424,37 @@ arithmetic of secp521r1. If OpenSSL fails internally the node ends, so that it n
   const earlierRules = link(inFile(EARLIER_RULES_COMMIT, 'harness/regtest-node/README.md'), 'their description');
   return layout(v, {
     path: '/standard/',
-    title: 'The standard this network implements',
+    title: 'The standard of this network',
     body: `<p><strong>These are drafts, not active Bitcoin consensus.</strong> The ${NETWORK_NAME} enforces the texts below
 at exactly the commits below, and no other version of them. No Bitcoin network has activated them, and each may still
 change. The three texts from ${esc(waystone.repository)} have no BIP number yet. This is an own test network, and its coins
 have no value. This page speaks neither for the authors of the texts nor for the BIP editors: that a text is implemented
 here does not mean that they endorse this network.</p>
+<h2>This page is the definition</h2>
+<p>The repository ${link(repository.url, repository.name)} alone defines the standard of this network: the texts and their
+commits, the rules version, the chain parameters, the wallet profile, and every difference from the texts. This page is that
+definition. Wallets, services and libraries follow it, those of DFX included, and define no rule, version or chain parameter
+of their own. Where one of them differs from this definition, this definition is right. For the rules of a draft it refers to
+the text at the pinned commit, which decides over the summary here.</p>
+<h3>Machine-readable form</h3>
+${table([
+  ['Stable address', `${link('/standard/sources.json', DEFINITION.data)} (JSON)`],
+  ['File in the repository', code(DEFINITION.file)],
+  [
+    'This build',
+    `SHA-256 ${code(v.definitionSha256)}, ${
+      commit
+        ? `commit ${link(`${repository.url}/blob/${commit}/${DEFINITION.file}`, commit)}`
+        : 'built from no named commit'
+    }; also in ${link('/standard/build.json', DEFINITION.build)}`,
+  ],
+])}
+<p>The addresses of this page and of these two files are stable. The content changes when the definition does. The file is the
+one in the repository, byte for byte; it cannot hold its own SHA-256 or the commit that contains it, so these stand beside it.
+${code('formatVersion')} is ${DEFINITION_FORMAT}; it grows when a field goes away or changes its meaning, not when one is added.</p>
+<p>A follower keeps a copy of the file and names two things with it: the commit of ${esc(repository.name)} it was taken from and
+its SHA-256. Its tests compare its own values with that copy, without network access. A newer definition counts for it once it
+takes a newer copy.</p>
 <h2>Texts implemented</h2>
 ${columns(['Text, name in the node', 'Number', 'Status', 'Source', 'Text at the pinned commit', 'Pinned on'], texts)}
 <p>Number, status and date of assignment are what the header of each text says at its commit.</p>
@@ -404,19 +471,44 @@ ${table(
   ]),
 )}
 <h3>The ${KEY_TYPES.length} key types</h3>
-<p>The sizes include the key type byte and the hash type byte, and count a stateless SHRINCS signature.</p>
+<p>The sizes include the key type byte and the hash type byte. Size and cost count a stateless SHRINCS signature; a stateful one
+makes both smaller by the same number of bytes.</p>
 ${keyTypesTable()}
 <h2>What this network decided itself</h2>
-<p>The following is not part of the drafts. It holds for this test network only, and another network with the same drafts
-could choose differently.</p>
+<p>The following is part of the definition but not of the drafts. It holds for this test network only, and another network with
+the same drafts could choose differently.</p>
 ${table(own)}
-<h3>Deviations and parts left out</h3>
-<p>There is no known deviation from the consensus rules of the pinned texts. Left out is what a verifying node does not
-need or the drafts leave open:</p>
+<h3>Wallet profile</h3>
+<p>The drafts leave a wallet many choices. Wallets of this network make these. The profile is a use within the rules: a node does
+not require it and accepts all ${KEY_TYPES.length} key types, any tree and stateful SHRINCS signatures as well.</p>
+${table([
+  ['Key type', `${code(walletKey.type)} (${esc(walletKey.components)}), a public key of ${walletKey.publicKeyBytes} bytes`],
+  ['Tree', `one leaf, so the control block is the single byte ${code(WALLET_PROFILE.controlBlock)}`],
+  [
+    'Script',
+    `${code(`${WALLET_PROFILE.scriptPrefix} <public key> ${WALLET_PROFILE.scriptSuffix}`)}: a push of the public key and
+${code('OP_CHECKSIG')}, ${WALLET_PROFILE.scriptBytes} bytes`,
+  ],
+  [
+    'Signature',
+    `${walletKey.signatureBytes} bytes, cost ${walletKey.cost}, hash type ${code(WALLET_PROFILE.hashType)}
+(${code('SIGHASH_ALL')}), the SHRINCS part always ${esc(WALLET_PROFILE.shrincsSignatures)} (${STATELESS_SHRINCS_BYTES} bytes): a
+stateful one needs a counter that must never be used twice`,
+  ],
+  ['Witness', `signature, script, control block; no annex`],
+])}
+<h3>Where this network differs from the drafts or narrows them</h3>
+<p>There is no known deviation from the consensus rules of the pinned texts. Everything else that differs is in this list:</p>
 <ul>
-<li>making keys and signatures: the node only verifies;</li>
-<li>verifying signatures in batches, which is optional: the node checks each one alone, with the same result;</li>
-<li>activation and mempool policy, see above.</li>
+<li>Activation: the drafts are written as a soft fork for Bitcoin; here the rules hold from the first block of an own chain.</li>
+<li>Mempool: a spend of a P2MR output is valid in a block, but the nodes do not relay it.</li>
+<li>Blocks: one producer makes them, and it takes such spends only from its private queue.</li>
+<li>Wallets: of the ${KEY_TYPES.length} key types, trees of any depth and two kinds of SHRINCS signatures, the wallet profile uses
+one of each.</li>
+<li>Key type ${code(KEY_TYPES[0].type)}: the drafts advise against a spending path with secp256k1 alone. The nodes accept it, as
+the drafts’ rules demand; the wallet profile does not use it.</li>
+<li>Left out of the node: making keys and signatures, because it only verifies, and verifying signatures in batches, which is
+optional and has the same result.</li>
 </ul>
 <h2>How to verify it</h2>
 ${table([
@@ -574,7 +666,8 @@ function status(v) {
 
 function licenses(v) {
   const { core, mempool, electrs, shrincs, repository } = SOURCES;
-  const sourceUrl = /^[0-9a-f]{40}$/.test(v.sourceRef) ? `${repository.url}/tree/${v.sourceRef}` : repository.url;
+  const commit = sourceCommit(v);
+  const sourceUrl = commit ? `${repository.url}/tree/${commit}` : repository.url;
   return layout(v, {
     path: '/licenses/',
     title: 'Source code and licenses',
@@ -649,13 +742,15 @@ const JS = `(() => {
 
 /**
  * Every file of the site's web root (path relative to the root, content), for `v`: `{ siteUrl, appUrl, blockIntervalS,
- * corePatchSha256, brandingPatchSha256, sourceRef }`.
+ * corePatchSha256, brandingPatchSha256, definitionSha256, sourceRef }`. run-site.sh copies ../sources.json to
+ * standard/sources.json beside them.
  */
 export function renderSite(v) {
   return {
     'docs/index.html': docs(v),
     'network/index.html': network(v),
     'standard/index.html': standard(v),
+    'standard/build.json': definitionBuild(v),
     'node/index.html': node(v),
     'status/index.html': status(v),
     'licenses/index.html': licenses(v),

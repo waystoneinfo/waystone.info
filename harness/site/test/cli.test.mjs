@@ -38,9 +38,15 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
 
   const www = join(dir, 'www');
   assert.equal(
-    await main(['render', www], { CORE_PATCH_SHA256: 'c'.repeat(64), BRANDING_PATCH_SHA256: 'b'.repeat(64) }, io),
+    await main(
+      ['render', www],
+      { CORE_PATCH_SHA256: 'c'.repeat(64), BRANDING_PATCH_SHA256: 'b'.repeat(64), DEFINITION_SHA256: 'd'.repeat(64) },
+      io,
+    ),
     0,
   );
+  const build = JSON.parse(readFileSync(join(www, 'standard', 'build.json'), 'utf8'));
+  assert.deepEqual([build.sha256, build.commit], ['d'.repeat(64), null]);
   assert.ok(
     readFileSync(join(www, 'docs', 'index.html'), 'utf8').includes('http://127.0.0.1:4080/api/blocks/tip/height'),
   );
