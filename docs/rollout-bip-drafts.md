@@ -186,11 +186,12 @@ pgrep -a bitcoind || echo stopped        # stopped
 that no systemd unit starts (cron, a script at boot) is taken out of its start the same way; write down what you changed.
 
 Start the new node with the flags of the old unit, but with the new program and the new directory, and without any other
-flag that names a path of the old installation. Before it creates or writes anything the node checks the data and blocks
-directories it will really use, whichever of the command line, `bitcoin.conf` and `settings.json` sets them. It ends with
-an error such as `holds a chain without version 3` when one of them belongs to another chain; then correct the path and
-leave the old directory as it is. It also refuses a link to a directory inside its data or blocks directory, so put `$NEW`
-itself on the disk that has room. The flags of this network are:
+flag that names a path of the old installation. Before it creates or writes anything the node checks every path it will
+really use, whichever of the command line, `bitcoin.conf` and `settings.json` sets it. It writes only to `regtest` in its
+data directory and ends with an error such as `holds a chain without version 3` when that directory, or one above it,
+belongs to another chain, or `is outside the data directory` when an option leads elsewhere; then correct the path and
+leave the old directory as it is. It also refuses every link in its directory, so put `$NEW` itself on the disk that has
+room. The flags of this network are:
 
 ```bash
 runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
@@ -337,7 +338,7 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
 4. wallet-api of generation 3 answers "unavailable" on the old node and changes nothing. To use the old chain again,
    wallet-api and the app go back to their former releases as well.
 
-Never start the new node on the old data directory or the old node on the new one. The new node marks its data and blocks
-directories with the file `regtest/waystone_rules_version`. It checks the effective ones at every start, before it writes
+Never start the new node on the old data directory or the old node on the new one. The new node marks its data
+directory with the file `regtest/waystone_rules_version`. It checks the directory at every start, before it writes
 anything, and refuses one that holds a chain without that file or with another version in it, also with `-reindex`. The
 old node has no such check.

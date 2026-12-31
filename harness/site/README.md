@@ -195,8 +195,8 @@ Each tick mines exactly one block: `generateblock(<burn address>, [queued raw tx
 wait, else the burn block. When the node refuses that block, the tick mines the burn block instead (the cadence holds)
 and the batch is isolated: the next ticks mine one of its transactions per block, oldest first. A transaction the node
 refuses alone is `rejected` with the node's reason (for example `TestBlockValidity failed:
-block-script-verify-flag-failed (Invalid Schnorr signature)` or `bad-txns-premature-spend-of-coinbase`) and never
-retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
+block-script-verify-flag-failed (Invalid secp256k1 component signature)` or `bad-txns-premature-spend-of-coinbase`)
+and never retried. A block is recorded as soon as the node answers its hash (height: the tip before + 1). An answer that is lost
 (timeout, connection) is never taken for a refusal: the next tick first looks for the transactions (or the funding
 coinbase) in the blocks since the attempt (`getblockhash`, `getblock`, at most the newest 1000) before anything is sent
 again, also after a restart, and a transaction the node refuses alone because it is already in the chain is `mined`.
