@@ -241,7 +241,7 @@ function standard(v) {
     esc(draft.status),
     link(draft.pullRequestUrl, `${draft.repository} pull request ${draft.pullRequest}`),
     link(draft.url, draft.commit),
-    esc(PINNED_ON),
+    `<time>${esc(PINNED_ON)}</time>`,
   ]);
   const requiredBips = REQUIRED_BIPS.map((bip) => [
     `BIP ${esc(bip.bip)}`,
@@ -611,7 +611,7 @@ nav{display:flex;flex-wrap:wrap;gap:14px;margin-left:auto}nav a{text-decoration:
 nav .external small{display:block;font-size:10px;color:var(--muted)}main{max-width:960px;margin:0 auto;padding:20px}
 table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 th{width:30%;color:var(--muted);font-weight:500}pre{background:#151c2c;border:1px solid var(--line);padding:12px;overflow:auto}
-code{overflow-wrap:anywhere}.wide{overflow-x:auto}.wide table{min-width:760px}.wide th{width:auto}form{display:grid;gap:10px;max-width:640px}input{width:100%;padding:8px;background:#151c2c;color:var(--fg);border:1px solid var(--line)}
+code{overflow-wrap:anywhere}.wide{overflow-x:auto}.wide table{min-width:760px}.wide th{width:auto}.wide a{overflow-wrap:anywhere}.wide code,time{white-space:nowrap}form{display:grid;gap:10px;max-width:640px}input{width:100%;padding:8px;background:#151c2c;color:var(--fg);border:1px solid var(--line)}
 button{padding:8px 14px;background:var(--accent);border:0;color:#111;font-weight:600;cursor:pointer}
 footer{max-width:960px;margin:24px auto;padding:0 20px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
 .ok{color:var(--accent)}.bad{color:#ff6b6b}`;
