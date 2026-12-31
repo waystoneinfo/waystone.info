@@ -260,6 +260,13 @@ way.
    Expected: `status.json` has `"ok":true`, `"rulesVersion":3` and the genesis hash; the second answers the genesis hash;
    `/network/` names the "DFX test network v3".
 
+The page that defines the rules of the new chain is served too; it shows the commit of each draft. With 0 the web server
+answers with the explorer: give it the two locations of `/standard/` from `harness/site/nginx.conf.in`.
+
+```bash
+curl -s https://waystone.info/standard/ | grep -c 'e656aaba7c9838165a531de302e754f3c4307cac'   # 1 or more
+```
+
 The old chain is untouched, and a reboot starts the new services only:
 
 ```bash

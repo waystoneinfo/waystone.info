@@ -114,7 +114,7 @@ async function received(address) {
 }
 
 // 1. Routes.
-const PAGES = ['/', '/docs/', '/network/', '/node/', '/status', '/licenses/', '/tx/0000'];
+const PAGES = ['/', '/docs/', '/network/', '/standard/', '/node/', '/status', '/licenses/', '/tx/0000'];
 for (const path of PAGES) {
   await check(`page ${path}`, async () => {
     const response = await call('GET', path);
@@ -532,6 +532,7 @@ await check('explorer search: regtest addresses (bcrt1p…, P2MR bcrt1z…) and 
 for (const [name, path, text] of [
   ['03-status', 'status', 'Overall'],
   ['04-network', 'network/', 'all services up'],
+  ['04b-standard', 'standard/', 'not active Bitcoin consensus'],
   ['05-docs', 'docs/', 'Examples'],
   ['06-node', 'node/', 'waystoneexperimental'],
   ['07-licenses', 'licenses/', 'AGPL'],

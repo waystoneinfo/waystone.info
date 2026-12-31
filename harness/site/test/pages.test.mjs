@@ -55,6 +55,7 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     'node/index.html',
     'site-assets/site.css',
     'site-assets/site.js',
+    'standard/index.html',
     'status/index.html',
   ]);
   for (const [path, html] of Object.entries(files).filter(([p]) => p.endsWith('.html'))) {
@@ -81,6 +82,7 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
     SOURCES.mempool.commit,
     SOURCES.mempool.tag,
     SOURCES.electrs.commit,
+    SOURCES.shrincs.commit,
     SOURCES.core.sha256,
     'b'.repeat(64),
     'c'.repeat(64),

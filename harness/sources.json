@@ -7,25 +7,79 @@
       "title": "Waystone (Pay to Merkle Root)",
       "repository": "BitcoinWaystone/bips",
       "commit": "e656aaba7c9838165a531de302e754f3c4307cac",
-      "file": "bip-waystone.md"
+      "file": "bip-waystone.md",
+      "pullRequest": 2,
+      "bip": "?",
+      "status": "Draft",
+      "assigned": "?",
+      "requires": ["141", "350", "363", "BIP-Wayscript", "BIP-schnorr-521"],
+      "replaces": "360"
     },
     "wayscript": {
       "title": "Wayscript",
       "repository": "BitcoinWaystone/bips",
       "commit": "411ae09456b249a0410ce0a06d2600cd4137f228",
-      "file": "bip-wayscript.md"
+      "file": "bip-wayscript.md",
+      "pullRequest": 1,
+      "bip": "?",
+      "status": "Draft",
+      "assigned": "?",
+      "requires": ["340", "341", "342", "363", "BIP-Waystone", "BIP-Schnorr-secp521r1"]
     },
     "secp521r1_schnorr": {
       "title": "Schnorr Signatures for secp521r1",
       "repository": "BitcoinWaystone/bips",
       "commit": "32ad551193791e36c4aad572d3f42951129798d9",
-      "file": "bip-schnorr-secp521r1.md"
+      "file": "bip-schnorr-secp521r1.md",
+      "pullRequest": 3,
+      "bip": "?",
+      "status": "Draft",
+      "assigned": "?",
+      "requires": []
     },
     "shrincs": {
       "title": "SHRINCS: A Compact Hash-Based Signature Scheme (BIP 363)",
       "repository": "bitcoin/bips",
       "commit": "19e39029f73ff8a1b096ec67798d8d9675955406",
-      "file": "bip-0363.md"
+      "file": "bip-0363.md",
+      "pullRequest": 2407,
+      "bip": "363",
+      "status": "Draft",
+      "assigned": "2026-12-15",
+      "requires": []
     }
+  },
+  "requiredBips": {
+    "repository": "bitcoin/bips",
+    "commit": "242abfcffd4c15bba17513ef707931063954bebb",
+    "bips": [
+      { "bip": "141", "title": "Segregated Witness (Consensus layer)", "status": "Deployed", "file": "bip-0141.mediawiki" },
+      { "bip": "340", "title": "Schnorr Signatures for secp256k1", "status": "Deployed", "file": "bip-0340.mediawiki" },
+      { "bip": "341", "title": "Taproot: SegWit version 1 spending rules", "status": "Deployed", "file": "bip-0341.mediawiki" },
+      { "bip": "342", "title": "Validation of Taproot Scripts", "status": "Deployed", "file": "bip-0342.mediawiki" },
+      { "bip": "350", "title": "Bech32m format for v1+ witness addresses", "status": "Deployed", "file": "bip-0350.mediawiki" }
+    ]
+  },
+  "comparedBip": {
+    "bip": "360",
+    "title": "Pay-to-Merkle-Root (P2MR)",
+    "status": "Draft",
+    "version": "0.13.0",
+    "repository": "bitcoin/bips",
+    "commit": "242abfcffd4c15bba17513ef707931063954bebb",
+    "file": "bip-0360.mediawiki"
+  },
+  "verification": {
+    "record": "https://github.com/waystoneinfo/waystone.info/pull/5",
+    "commit": "e580aeb9f3b80872efb60e3cb137faeee175f870",
+    "patchSha256": "ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438",
+    "platform": "arm64 Linux",
+    "secp521r1Signatures": { "passed": 103, "total": 103 },
+    "secp521r1Points": { "passed": 13, "total": 13 },
+    "secp521r1MoreSignatures": { "passed": 80, "total": 80 },
+    "secp521r1MoreEncodings": { "passed": 1042, "total": 1042 },
+    "shrincs": { "passed": 1490, "total": 1490 },
+    "transactionsRulesOn": { "passed": 314, "total": 314, "valid": 125, "refused": 189 },
+    "transactionsRulesOff": { "passed": 314, "total": 314 }
   }
 }

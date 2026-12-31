@@ -88,11 +88,13 @@ http {
     # The static pages of the site.
     location ^~ /docs/ { root @WWW@; }
     location ^~ /network/ { root @WWW@; }
+    location ^~ /standard/ { root @WWW@; }
     location ^~ /node/ { root @WWW@; default_type text/plain; }
     location ^~ /licenses/ { root @WWW@; default_type text/plain; }
     location ^~ /site-assets/ { root @WWW@; }
     location = /docs { return 301 /docs/; }
     location = /network { return 301 /network/; }
+    location = /standard { return 301 /standard/; }
     location = /node { return 301 /node/; }
     location = /licenses { return 301 /licenses/; }
 
