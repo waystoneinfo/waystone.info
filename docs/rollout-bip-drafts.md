@@ -25,7 +25,7 @@ wallet-api looks for a field the new node no longer reports and is unavailable a
 | --- | --- | --- |
 | This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
 | Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
-| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `a3fa1094479670f937de2129e9cf2c5c5d72d3d3b60e2fb1e71e415d4d3396cc` | `sha256sum` |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438` | `sha256sum` |
 | SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
 | Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `200935dc9e2ef88b92c350bfe461be5a346d0c7c5007f71bcc69cbeff00887fd` | `sha256sum` |
 | mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |
@@ -189,9 +189,9 @@ Start the new node with the flags of the old unit, but with the new program and 
 flag that names a path of the old installation. Before it creates or writes anything the node checks every path it will
 really use, whichever of the command line, `bitcoin.conf` and `settings.json` sets it. It writes only to `regtest` in its
 data directory and ends with an error such as `holds a chain without version 3` when that directory, or one above it,
-belongs to another chain, or `is outside the data directory` when an option leads elsewhere; then correct the path and
-leave the old directory as it is. It also refuses every link in its directory, so put `$NEW` itself on the disk that has
-room. The flags of this network are:
+belongs to another chain, or `is not the default` when an option names another path; then correct the path and
+leave the old directory as it is. It also refuses every link and every foreign file or directory in `regtest`, so put
+`$NEW` itself on the disk that has room. The flags of this network are:
 
 ```bash
 runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
