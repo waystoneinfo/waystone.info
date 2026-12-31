@@ -830,10 +830,10 @@ index d3cabe4464790ef84348df10aef05f268e02488c..76ea7d529a159e1ddc63580e1d17c8b1
  
 diff --git a/src/waystone/CMakeLists.txt b/src/waystone/CMakeLists.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..72c0061e643bc48159af558e56cf19495e7edc5f
+index 0000000000000000000000000000000000000000..7d3b4000dd7a337fc6cb7fd1494890a1254fab92
 --- /dev/null
 +++ b/src/waystone/CMakeLists.txt
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +# EXPERIMENTAL, NOT BITCOIN CONSENSUS: the signature schemes of the Waystone drafts, for the regtest harness build.
 +
 +find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
@@ -865,13 +865,14 @@ index 0000000000000000000000000000000000000000..72c0061e643bc48159af558e56cf1949
 +    core_interface
 +    waystone_crypto
 +    bitcoin_crypto
++    OpenSSL::Crypto
 +)
 diff --git a/src/waystone/draft_vectors.cpp b/src/waystone/draft_vectors.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a2e88c49d2ddd5100bd04f840ce024a53634dd3
+index 0000000000000000000000000000000000000000..6608221b03d344d5c8a8b450ce80f1ee96e7e615
 --- /dev/null
 +++ b/src/waystone/draft_vectors.cpp
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,230 @@
 +// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
 +// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
@@ -881,16 +882,29 @@ index 0000000000000000000000000000000000000000..6a2e88c49d2ddd5100bd04f840ce024a
 + *   waystone-draft-vectors schnorr test-vectors.csv         PubKey, Sign with the named cXOF, and Verify
 + *   waystone-draft-vectors points point-test-vectors.csv    point_from_bytes and point_to_bytes
 + *   waystone-draft-vectors shrincs shrincs-vectors.csv      shrincs_verify
++ *   waystone-draft-vectors faults test-vectors.csv          Verify while OpenSSL runs out of memory
 + *
-+ * The last file is not published: ../reference makes it with the reference code of BIP 363. Its columns are index,
++ * The file for shrincs is not published: ../reference makes it with the reference code of BIP 363. Its columns are index,
 + * public key, context, message, signature, verification result and comment. Exits with 1 if any row fails.
++ *
++ * faults takes the first valid and the first invalid signature. It lets each single allocation of OpenSSL fail, and each
++ * one with all that follow. Verify must then return the right result or end the process, and never return a wrong one or
++ * throw.
 + */
 +
 +#include <crypto/hex_base.h>
 +#include <waystone/schnorr_secp521r1.h>
 +#include <waystone/shrincs_verify.h>
 +
++#include <openssl/crypto.h>
++
++#include <sys/resource.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <csignal>
 +#include <cstdio>
++#include <cstdlib>
 +#include <fstream>
 +#include <optional>
 +#include <stdexcept>
@@ -985,14 +999,85 @@ index 0000000000000000000000000000000000000000..6a2e88c49d2ddd5100bd04f840ce024a
 +    return waystone::ShrincsVerify(Hex(c[1]), Hex(c[3]), Hex(c[4]), Hex(c[2])) == Result(c[5]) ? nullptr : "shrincs_verify";
 +}
 +
++/** Allocations of OpenSSL so far, the first one that fails (0: none), and whether all later ones fail as well. */
++long g_allocations{0}, g_fail_at{0};
++bool g_fail_rest{false};
++
++bool Fails()
++{
++    ++g_allocations;
++    return g_fail_at > 0 && (g_allocations == g_fail_at || (g_fail_rest && g_allocations > g_fail_at));
++}
++void* FaultyMalloc(size_t size, const char*, int) { return Fails() ? nullptr : std::malloc(size); }
++void* FaultyRealloc(void* p, size_t size, const char*, int) { return Fails() ? nullptr : std::realloc(p, size); }
++void Free(void* p, const char*, int) { std::free(p); }
++
++int Faults(const char* path)
++{
++    if (!CRYPTO_set_mem_functions(FaultyMalloc, FaultyRealloc, Free)) {
++        std::fprintf(stderr, "OpenSSL has allocated memory already\n");
++        return 2;
++    }
++    std::ifstream file{path};
++    std::string line;
++    std::getline(file, line);
++    bool seen[2]{};
++    bool good{true};
++    while (std::getline(file, line)) {
++        const auto c{Columns(line, 8)};
++        if (c[2].empty()) continue;
++        const Bytes pubkey{Hex(c[2])}, msg{Hex(c[5])}, sig{Hex(c[6])};
++        const bool valid{Result(c[7])};
++        if (seen[valid]) continue;
++        seen[valid] = true;
++        // Every try is a process of its own, in which OpenSSL has not been used before.
++        enum { RIGHT = 0, WRONG = 1, THROWN = 2, NO_FAULT = 3 };
++        long right{0}, aborted{0}, crashed{0}, wrong{0}, thrown{0};
++        for (const bool rest : {false, true}) {
++            for (long n{1};; ++n) {
++                std::fflush(nullptr);
++                const pid_t child{fork()};
++                if (child < 0) throw std::runtime_error{"fork"};
++                if (child == 0) {
++                    const rlimit no_core{0, 0};
++                    setrlimit(RLIMIT_CORE, &no_core);
++                    if (!std::freopen("/dev/null", "w", stderr)) _exit(WRONG);
++                    g_fail_at = n;
++                    g_fail_rest = rest;
++                    int code{THROWN};
++                    try {
++                        code = p521::Verify(pubkey, msg, sig) != valid ? WRONG : g_allocations < n ? NO_FAULT : RIGHT;
++                    } catch (...) {
++                    }
++                    _exit(code);
++                }
++                int status;
++                if (waitpid(child, &status, 0) != child) throw std::runtime_error{"waitpid"};
++                if (WIFSIGNALED(status)) {
++                    ++(WTERMSIG(status) == SIGABRT ? aborted : crashed);
++                } else if (WEXITSTATUS(status) == NO_FAULT) {
++                    break;
++                } else {
++                    ++(WEXITSTATUS(status) == RIGHT ? right : WEXITSTATUS(status) == THROWN ? thrown : wrong);
++                }
++            }
++        }
++        std::printf("faults: %s signature: %ld ended the process, %ld crashed in OpenSSL, %ld gave the right result, %ld a wrong one, %ld an exception\n",
++                    valid ? "valid" : "invalid", aborted, crashed, right, wrong, thrown);
++        good = good && wrong == 0 && thrown == 0 && aborted > 0;
++    }
++    return good && seen[0] && seen[1] ? 0 : 1;
++}
++
 +} // namespace
 +
 +int main(int argc, char* argv[])
 +{
 +    const std::string mode{argc == 3 ? argv[1] : ""};
++    if (mode == "faults") return Faults(argv[2]);
 +    const auto check{mode == "schnorr" ? Schnorr : mode == "points" ? Points : mode == "shrincs" ? Shrincs : nullptr};
 +    if (!check) {
-+        std::fprintf(stderr, "Usage: %s schnorr|points|shrincs FILE.csv\n", argv[0]);
++        std::fprintf(stderr, "Usage: %s schnorr|points|shrincs|faults FILE.csv\n", argv[0]);
 +        return 2;
 +    }
 +    std::ifstream file{argv[2]};
@@ -1106,10 +1191,10 @@ index 0000000000000000000000000000000000000000..47727504df2a12d3354ecf1ab192c66e
 +#endif // BITCOIN_WAYSTONE_RULES_H
 diff --git a/src/waystone/schnorr_secp521r1.cpp b/src/waystone/schnorr_secp521r1.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b1932a30e
+index 0000000000000000000000000000000000000000..8e53f0e630cc3691de5fcc13b4785982bc0f68b9
 --- /dev/null
 +++ b/src/waystone/schnorr_secp521r1.cpp
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,331 @@
 +// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
 +// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
@@ -1123,8 +1208,9 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +#include <openssl/obj_mac.h>
 +
 +#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
 +#include <memory>
-+#include <new>
 +
 +namespace waystone::secp521r1 {
 +namespace {
@@ -1139,11 +1225,19 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +using Group = std::unique_ptr<EC_GROUP, Deleter<EC_GROUP_free>>;
 +using Point = std::unique_ptr<EC_POINT, Deleter<EC_POINT_free>>;
 +
-+/** OpenSSL reports exhausted memory and internal errors here. Neither may turn into a verdict about a signature. */
++/**
++ * Every call of OpenSSL below succeeds for every input, so a failure is exhausted memory or an internal error. It must
++ * become neither a verdict about a signature nor an exception, which a caller could catch and go on: this node might then
++ * reject a block that all others accept. It ends the process, as Core's new-handler does when memory is exhausted; that
++ * handler does not see the allocations of OpenSSL, which uses malloc.
++ */
 +template <typename T>
 +T Must(T result)
 +{
-+    if (!result) throw std::bad_alloc{};
++    if (!result) {
++        std::fputs("Error: OpenSSL failed while checking a secp521r1 signature. Terminating.\n", stderr);
++        std::abort();
++    }
 +    return result;
 +}
 +
@@ -1153,10 +1247,10 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +public:
 +    BnCtx ctx{Must(BN_CTX_new())};
 +    Group group{Must(EC_GROUP_new_by_curve_name(NID_secp521r1))};
-+    Bn p{Must(BN_new())};
++    Bn p{Must(BN_new())}, coeff_a{Must(BN_new())}, coeff_b{Must(BN_new())};
 +    const BIGNUM* n{Must(EC_GROUP_get0_order(group.get()))};
 +
-+    Curve() { Must(EC_GROUP_get_curve(group.get(), p.get(), nullptr, nullptr, ctx.get())); }
++    Curve() { Must(EC_GROUP_get_curve(group.get(), p.get(), coeff_a.get(), coeff_b.get(), ctx.get())); }
 +
 +    Point NewPoint() const { return Point{Must(EC_POINT_new(group.get()))}; }
 +
@@ -1198,14 +1292,36 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +    return FromBytes(bytes);
 +}
 +
++/**
++ * point_from_bytes in the steps of the draft; null means that the bytes encode no point, and nothing else.
++ * EC_POINT_set_compressed_coordinates is no replacement: it reports "not on the curve" and an internal error alike.
++ */
 +Point PointFromBytes(const Curve& curve, uint8_t header, std::span<const unsigned char> low)
 +{
 +    if (header < 8 || header > 11) return nullptr;
++    const BIGNUM* p{curve.p.get()};
++    BN_CTX* ctx{curve.ctx.get()};
 +    const Bn u{Join(header & 1, low)};
-+    if (BN_cmp(u.get(), curve.p.get()) >= 0) return nullptr;
++    if (BN_cmp(u.get(), p) >= 0) return nullptr;
++
++    // c = u^3 + a * u + b = (u^2 + a) * u + b, with a = -3
++    Bn c{Must(BN_new())};
++    Must(BN_mod_sqr(c.get(), u.get(), p, ctx));
++    Must(BN_mod_add(c.get(), c.get(), curve.coeff_a.get(), p, ctx));
++    Must(BN_mod_mul(c.get(), c.get(), u.get(), p, ctx));
++    Must(BN_mod_add(c.get(), c.get(), curve.coeff_b.get(), p, ctx));
++
++    // y = c^((p + 1) / 4) is a square root of c if there is one. The exponent is 2^519, as p = 2^521 - 1.
++    Bn exponent{Must(BN_new())}, y{Must(BN_new())}, square{Must(BN_new())};
++    Must(BN_set_bit(exponent.get(), 519));
++    Must(BN_mod_exp(y.get(), c.get(), exponent.get(), p, ctx));
++    Must(BN_mod_sqr(square.get(), y.get(), p, ctx));
++    if (BN_cmp(square.get(), c.get()) != 0) return nullptr;
++
++    // y is not 0: the order of the curve is an odd prime, so there is no point of order 2.
++    if (BN_is_odd(y.get()) != ((header >> 1) & 1)) Must(BN_sub(y.get(), p, y.get()));
 +    Point out{curve.NewPoint()};
-+    // Fails exactly if u is not the X coordinate of a point: the order of the curve is an odd prime, so no Y is zero.
-+    if (!EC_POINT_set_compressed_coordinates(curve.group.get(), out.get(), u.get(), (header >> 1) & 1, curve.ctx.get())) return nullptr;
++    Must(EC_POINT_set_affine_coordinates(curve.group.get(), out.get(), u.get(), y.get(), ctx));
 +    return out;
 +}
 +
@@ -1308,7 +1424,7 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +    case Cxof::CSHAKE128: return CShake128(tag, msg);
 +    case Cxof::SHAKE128: return Shake128(tag, msg);
 +    }
-+    throw std::bad_alloc{}; // unreachable
++    std::abort(); // unreachable
 +}
 +
 +Bn SecretKey(const Curve& curve, std::span<const unsigned char> seckey)
@@ -1337,7 +1453,7 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +    return out;
 +}
 +
-+bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig)
++bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept
 +{
 +    if (pubkey.size() != KEY_SIZE || sig.size() != SIG_SIZE) return false;
 +    const Curve curve;
@@ -1412,10 +1528,10 @@ index 0000000000000000000000000000000000000000..d9a007eb26a18f90c51cb77f4f75692b
 +} // namespace waystone::secp521r1
 diff --git a/src/waystone/schnorr_secp521r1.h b/src/waystone/schnorr_secp521r1.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c342db499cae14e4757ca7007c14468dbb15e21
+index 0000000000000000000000000000000000000000..373a50972adf0505ec4384abe5ce2ab6d92a2789
 --- /dev/null
 +++ b/src/waystone/schnorr_secp521r1.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
 +// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
@@ -1458,8 +1574,11 @@ index 0000000000000000000000000000000000000000..2c342db499cae14e4757ca7007c14468
 +/** point_to_bytes for the coordinates of a point of the curve. */
 +Bytes66 EncodePoint(const AffinePoint& point);
 +
-+/** Verify(pk, m, sig). False also for a key or a signature of a wrong length. */
-+bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig);
++/**
++ * Verify(pk, m, sig). False also for a key or a signature of a wrong length, but never for an internal error or exhausted
++ * memory: both end the process.
++ */
++bool Verify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept;
 +
 +/** PubKey(sk), or nothing for an invalid secret key. For test vectors only. */
 +std::optional<Bytes66> PubKey(std::span<const unsigned char> seckey);
@@ -3458,10 +3577,10 @@ index 0000000000000000000000000000000000000000..16ae3a82f59053df0a5eaa1b2c640a35
 +#endif
 diff --git a/src/waystone/shrincs_verify.cpp b/src/waystone/shrincs_verify.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0f1bf8b76b011474b4e6f2138e08ea9d61251e7
+index 0000000000000000000000000000000000000000..53758ad74c69808cef29f8162ba127082fb93fe5
 --- /dev/null
 +++ b/src/waystone/shrincs_verify.cpp
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +// EXPERIMENTAL, NOT BITCOIN CONSENSUS. Part of the Waystone regtest harness patch; distributed under the MIT software
 +// license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php.
 +
@@ -3474,16 +3593,18 @@ index 0000000000000000000000000000000000000000..f0f1bf8b76b011474b4e6f2138e08ea9
 +namespace waystone {
 +
 +bool ShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig,
-+                   std::span<const unsigned char> ctx)
++                   std::span<const unsigned char> ctx) noexcept
 +{
 +    // shrincs-c counts compressions and keeps hooks in global variables, so the script check threads take turns.
++    // shrincs_verify allocates nothing and has no result for an internal error: 0 is a verdict. Only the lock could throw,
++    // which ends the process here.
 +    static std::mutex shrincs_mutex;
 +    if (pubkey.size() != SHRINCS_PUBKEY_BYTES) return false;
 +    std::lock_guard<std::mutex> lock{shrincs_mutex};
 +    return shrincs_verify(msg.data(), msg.size(), sig.data(), sig.size(), ctx.data(), ctx.size(), pubkey.data()) == 1;
 +}
 +
-+bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig)
++bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept
 +{
 +    static constexpr unsigned char CTX[8]{'b', 'i', 't', 'c', 'o', 'i', 'n', '0'};
 +    return ShrincsVerify(pubkey, msg, sig, CTX);
@@ -3492,7 +3613,7 @@ index 0000000000000000000000000000000000000000..f0f1bf8b76b011474b4e6f2138e08ea9
 +} // namespace waystone
 diff --git a/src/waystone/shrincs_verify.h b/src/waystone/shrincs_verify.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..231b7adc68fadcf8ef951bf1da182b96d70952ec
+index 0000000000000000000000000000000000000000..87118ce3ffda0f13430546cbacf9a152d0a6f20f
 --- /dev/null
 +++ b/src/waystone/shrincs_verify.h
 @@ -0,0 +1,20 @@
@@ -3508,11 +3629,11 @@ index 0000000000000000000000000000000000000000..231b7adc68fadcf8ef951bf1da182b96
 +
 +/** shrincs_verify of BIP 363 for stateful and stateless signatures, through the vendored shrincs-c. */
 +bool ShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig,
-+                   std::span<const unsigned char> ctx);
++                   std::span<const unsigned char> ctx) noexcept;
 +
 +/** The same with the context "bitcoin0" of Wayscript. */
-+bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig);
++bool WayscriptShrincsVerify(std::span<const unsigned char> pubkey, std::span<const unsigned char> msg, std::span<const unsigned char> sig) noexcept;
 +
-+} // namespace waystone
++}// namespace waystone
 +
 +#endif // BITCOIN_WAYSTONE_SHRINCS_VERIFY_H

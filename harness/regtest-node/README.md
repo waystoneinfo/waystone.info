@@ -46,6 +46,9 @@ active on any Bitcoin network, and each draft may still change.
 | Schnorr signatures for secp521r1 | `waystone/schnorr_secp521r1.cpp`, on the curve arithmetic of OpenSSL 3 |
 | SHRINCS, stateful and stateless | `waystone/shrincs/`, unchanged `21Fruits/shrincs-c@34992dc` (MIT) |
 
+When OpenSSL runs out of memory or fails internally, the node ends. It never counts that as an invalid signature, which
+could make it reject a block that other nodes accept.
+
 An unknown key type, an undefined leaf version, and an output that only looks similar (P2SH-wrapped, another program length
 or witness version) stay open to anyone, as the drafts say. Each refusal has its own text, for example
 `Invalid SHRINCS component signature`; they are in `nodeErrors` of the fixture below.
@@ -59,7 +62,9 @@ python3 harness/regtest-node/reference/make_cases.py --check # the fixtures are 
 ```
 
 1. **Vectors in the node's code** (`waystone-draft-vectors`, linked with the node's libraries): every row of the
-   `test-vectors.csv` and `point-test-vectors.csv` of the secp521r1 draft, including key generation and signing. BIP 363
+   `test-vectors.csv` and `point-test-vectors.csv` of the secp521r1 draft, including key generation and signing, and more
+   encodings and signatures that `reference/secp521r1_vectors.py` makes with the reference code of the draft. `faults` lets
+   every allocation of OpenSSL fail in turn: the check must end the process or return the right result. BIP 363
    publishes no vectors, so `reference/shrincs_vectors.py` makes them with the reference code of the BIP: valid signatures
    of every kind and size, each with every field changed, cut or extended.
 2. **`scenario.mjs`, rules enforced:** every transaction of [`../fixtures/wayscript-cases.json`](../fixtures/wayscript-cases.json).
@@ -96,7 +101,7 @@ cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli waystone-draft-ve
 | File | SHA-256 |
 | --- | --- |
 | `bitcoin-31.3.tar.gz` | `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` |
-| `waystone-experimental-v31.3.patch` | `d5afd07233789e5da0595e9fa55b1780de85adb74be762f18597ce6e0ee74202` |
+| `waystone-experimental-v31.3.patch` | `5b8a5b0af947e6462ea2359ab24a1a5286a1489247c4dcf58fa263efe2f75f21` |
 | `src/waystone/shrincs/LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
 | `src/waystone/shrincs/sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
 | `src/waystone/shrincs/sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |
