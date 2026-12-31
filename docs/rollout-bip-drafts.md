@@ -25,7 +25,7 @@ wallet-api looks for a field the new node no longer reports and is unavailable a
 | --- | --- | --- |
 | This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
 | Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
-| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `5b8a5b0af947e6462ea2359ab24a1a5286a1489247c4dcf58fa263efe2f75f21` | `sha256sum` |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `ec643721a7c6e3596c5f9c916ffdc15936c0645100f539fded061950eed2e192` | `sha256sum` |
 | SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
 | Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `12adfef7d75227c5ad3baacddd3a58e509cddd2678189098fa1d8a1a2bcec7e1` | `sha256sum` |
 | mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |
@@ -149,8 +149,11 @@ for name in electrs backend producer status; do
   sed -i "s|^rpcwhitelist=$name:.*|rpcwhitelist=$name:$list|" "$NEW/node/bitcoin.conf"
 done
 grep -E '^rpcwhitelist=' "$NEW/node/bitcoin.conf"      # status: getblockchaininfo,getblockhash,getnetworkinfo,getmempoolinfo
-grep -nE 'datadir|blocksdir|walletdir|reindex' "$NEW/node/bitcoin.conf" || echo none    # none
+grep -nE 'datadir|blocksdir|walletdir|reindex|includeconf|(^|\.)(settings|debuglogfile|pid|rpccookiefile)[[:space:]]*=' \
+  "$NEW/node/bitcoin.conf" || echo none                # none
 ```
+
+A path in that file would lead the new node to the old directories; remove such a line from the new file only.
 
 The login of the wallet-api sync is not one of these four; its line was copied unchanged. wallet-api now identifies the
 network with `getblockchaininfo` and `getblockhash`; without either it stays unavailable on the right node too. Check the
@@ -182,8 +185,12 @@ pgrep -a bitcoind || echo stopped        # stopped
 `static` or `indirect` instead of `disabled` means that another unit or a timer starts it: disable that one too. A service
 that no systemd unit starts (cron, a script at boot) is taken out of its start the same way; write down what you changed.
 
-Start the new node with the flags of the old unit, but with the new program and the new directory. The flags of this
-network are:
+Start the new node with the flags of the old unit, but with the new program and the new directory, and without any other
+flag that names a path of the old installation. Before it creates or writes anything the node checks the data and blocks
+directories it will really use, whichever of the command line, `bitcoin.conf` and `settings.json` sets them. It ends with
+an error such as `holds a chain without version 3` when one of them belongs to another chain; then correct the path and
+leave the old directory as it is. It also refuses a link to a directory inside its data or blocks directory, so put `$NEW`
+itself on the disk that has room. The flags of this network are:
 
 ```bash
 runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
@@ -330,6 +337,7 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
 4. wallet-api of generation 3 answers "unavailable" on the old node and changes nothing. To use the old chain again,
    wallet-api and the app go back to their former releases as well.
 
-Never start the new node on the old data directory or the old node on the new one. The new node marks its directory with
-the file `regtest/waystone_rules_version` and refuses a directory that holds a chain without it, or with another version
-in it, before it writes anything, also with `-reindex`. The old node has no such check.
+Never start the new node on the old data directory or the old node on the new one. The new node marks its data and blocks
+directories with the file `regtest/waystone_rules_version`. It checks the effective ones at every start, before it writes
+anything, and refuses one that holds a chain without that file or with another version in it, also with `-reindex`. The
+old node has no such check.
