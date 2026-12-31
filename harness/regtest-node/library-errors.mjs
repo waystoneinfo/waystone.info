@@ -34,7 +34,11 @@ export const LIBRARY_ERRORS = {
   'invalid-signature': ['sig_secp256k1', 'sig_secp521r1', 'sig_shrincs'],
 };
 
-/** The library's known-answer vectors in the form of ../fixtures/wayscript-cases.json. */
+/**
+ * The library's known-answer vectors in the form of ../fixtures/wayscript-cases.json. A vector is about one input, but the
+ * node judges the transaction. run.sh lets it check the inputs in their order (-par=1), so that it names the first one that
+ * fails.
+ */
 export const libraryCases = ({ funding, cases }) => ({
   funding,
   cases: cases.map(({ group, name, error = 'valid', inputIndex, tx, prevouts }) => ({

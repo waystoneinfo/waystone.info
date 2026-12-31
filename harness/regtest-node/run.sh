@@ -76,11 +76,11 @@ node_flags() {
     -rpcallowip=127.0.0.1 -rpcport="${RPC_PORT}" -printtoconsole=0
 }
 
-start_node() { # DATADIR CHAIN WAYSTONEEXPERIMENTAL
+start_node() { # DATADIR CHAIN WAYSTONEEXPERIMENTAL [OPTION...]
   RPC_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
   CLI=("${BIN}/bitcoin-cli" -chain="$2" -datadir="$1" -rpcport="${RPC_PORT}")
   # shellcheck disable=SC2046
-  "${BIN}/bitcoind" -chain="$2" -waystoneexperimental="$3" $(node_flags "$1") &
+  "${BIN}/bitcoind" -chain="$2" -waystoneexperimental="$3" $(node_flags "$1") "${@:4}" &
   PID=$!
   for _ in $(seq 1 120); do
     if "${CLI[@]}" getblockcount >/dev/null 2>&1; then return; fi
@@ -96,10 +96,10 @@ stop_node() {
   PID=""
 }
 
-run_phase() { # PHASE WAYSTONEEXPERIMENTAL
+run_phase() { # PHASE WAYSTONEEXPERIMENTAL [OPTION...]
   local dir="${WORK}/$1"
   mkdir "${dir}"
-  start_node "${dir}" regtest "$2"
+  start_node "${dir}" regtest "$2" "${@:3}"
   RPC_PORT="${RPC_PORT}" DATADIR="${dir}" PHASE="$1" EVIDENCE="${EVIDENCE_DIR}/$1.json" node "${HERE}/scenario.mjs"
   stop_node
 }
@@ -165,6 +165,6 @@ if [[ -n "${WAYSTONE_LIBRARY:-}" ]]; then
   echo "== the node and @dfx.swiss/waystone in ${WAYSTONE_LIBRARY}"
   node "${HERE}/library.mjs" "${WAYSTONE_LIBRARY}"
   export VECTORS="${WAYSTONE_LIBRARY}/src/__tests__/fixtures/wayscript-kat.json"
-  run_phase library 1
+  run_phase library 1 -par=1
 fi
 echo "== evidence in ${EVIDENCE_DIR}"
