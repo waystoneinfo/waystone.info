@@ -12,7 +12,11 @@ new chain. The drafts are not active Bitcoin consensus and the coins of both cha
    They refuse a directory that `run-site.sh up` of this version did not create (it has no file
    `.created-by-run-site`), and so refuse the old chain; never create that file by hand. On the host use the host's own
    service manager.
-3. Stop at the first check that does not show the expected output, and go back (section 9).
+3. Stop at the first check that does not show the expected output, and go back (section 9). A program that is still
+   starting or ending is no such check: every step that has to wait does so with `wait_for` (section 3), and the checks
+   behind it count only after its `ok`. `TIMEOUT` means "not yet", not "wrong": do not go on, read what the step says
+   about it, and repeat the wait while the program still works. Go back when the program has ended with an error or
+   does not get ahead.
 
 **Order:** node and site, then wallet-api, then the app. A merge of wallet-api may reach DEV before the node is switched.
 That is harmless: wallet-api asks the node for `waystone_rules_version` 3 and the genesis hash below and answers 503
@@ -115,9 +119,38 @@ old_cli getbestblockhash        # write down
 sha256sum "$OLD_BIN"/*          # write down
 test ! -e "$NEW" && echo free   # free
 systemctl is-enabled "${OLD_UNITS[@]}"; systemctl is-active "${OLD_UNITS[@]}"   # write down; enabled, active
+systemctl show -p Id,Type,Restart,KillMode,TimeoutStopUSec "${OLD_UNITS[@]}"    # write down
 date -u                         # the clock is right
 df -h /var/lib
 ```
+
+The waits of the later sections use these helpers. A new shell needs both blocks above, this one, `APP` (section 4) and
+`new_cli` (section 5) again.
+
+```bash
+wait_for() { # SECONDS WHAT COMMAND...: repeats COMMAND once a second until it succeeds
+  local end=$((SECONDS + $1)) what="$2"
+  shift 2
+  until "$@" >/dev/null 2>&1; do
+    if ((SECONDS >= end)); then echo "TIMEOUT: $what"; return 1; fi
+    sleep 1
+  done
+  echo "ok: $what"
+}
+node_up() { "$1" -rpcwait -rpcwaittimeout=10 -rpcclienttimeout=10 getblockcount; }   # old_cli or new_cli
+node_gone() { ! pgrep -f '^([^ ]*/)?bitcoind( |$)'; }
+```
+
+What they rely on, in Bitcoin Core 31.3:
+
+- `bitcoind -daemon` returns before the node answers RPC; a call right after it fails. `-daemonwait` returns only when the
+  start is complete (exit status 0) or has failed (1), and has no time limit.
+- `bitcoin-cli -rpcwait` repeats a call while the node cannot be reached or still loads, without a limit unless
+  `-rpcwaittimeout` sets one. It does not repeat a refused login, which can happen for a moment while the node starts;
+  `wait_for` does. One try can take 10 seconds, so a wait can end that much after its bound.
+- `bitcoin-cli stop` returns when the shutdown begins, not when it is finished. While it ends the node has another process
+  name, so `pgrep bitcoind` already finds nothing; `node_gone` looks at the command line. It sees every `bitcoind` of
+  the host: `pgrep -af '^([^ ]*/)?bitcoind( |$)'` shows which one with its `-datadir`.
 
 Also write down the commit of the release that runs now, the unit files or start commands of each service, the
 `WAYSTONE_*` settings of the producer (`WAYSTONE_SUBMIT_TOKEN_FILE`, `WAYSTONE_BLOCK_INTERVAL_S`), and keep a copy of all
@@ -178,9 +211,20 @@ new one. The unit files stay for the way back. nginx may stay up; its API answer
 ```bash
 for unit in "${OLD_UNITS[@]}"; do systemctl disable --now "$unit"; done
 systemctl is-enabled "${OLD_UNITS[@]}"   # disabled, for each
-systemctl is-active "${OLD_UNITS[@]}"    # inactive, for each
-pgrep -a bitcoind || echo stopped        # stopped
+systemctl is-active "${OLD_UNITS[@]}"    # inactive (or failed), for each; not active, activating or deactivating
+systemctl show -p Id,Result "${OLD_UNITS[@]}"   # success; see below for timeout
+wait_for 120 "no bitcoind runs" node_gone       # ok
 ```
+
+`systemctl disable --now` waits until the processes of the unit have ended, but only as long as the unit's
+`TimeoutStopSec` (section 3; 90 seconds unless set). Then systemd kills them, and the command still ends without an error:
+the unit is `failed` with `Result=timeout`. For the old node that is no reason to go back. It could not write everything
+before its end and reads the missing part again at its next start, so that start can take longer (section 9). Do not
+stop a node that a unit runs with `bitcoin-cli stop`: with `Restart=always` systemd starts it again.
+
+`TIMEOUT` here means that a `bitcoind` still runs: one that no unit in `OLD_UNITS` started, or a unit that started
+again. Do not start the new node then, it needs the same ports. Find the process with the `pgrep -af` of section 3, take
+it out of its start as below, end it with `kill <pid>` (a clean shutdown; never `kill -9`) and repeat the wait.
 
 `static` or `indirect` instead of `disabled` means that another unit or a timer starts it: disable that one too. A service
 that no systemd unit starts (cron, a script at boot) is taken out of its start the same way; write down what you changed.
@@ -196,12 +240,19 @@ leave the old directory as it is. It also refuses every link and every foreign f
 ```bash
 runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
   -waystoneexperimental=1 -txindex=1 -listen=1 -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 \
-  -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="$RPC_PORT" -daemon
+  -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="$RPC_PORT" -daemonwait
+echo "exit status $?"                    # 0
 new_cli() { runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoin-cli" -regtest -datadir="$NEW/node" -rpcport="$RPC_PORT" "$@"; }
+wait_for 60 "the new node answers" node_up new_cli   # ok
 new_cli getblockchaininfo
 new_cli getblockhash 0
 new_cli getblockcount
 ```
+
+With an empty directory the start takes seconds. Exit status 1 means that the node did not start and no longer runs; the
+reason is on the terminal or in `$NEW/node/regtest/debug.log`. When the command does not return within two minutes, read
+that log in a second shell. `TIMEOUT` after exit status 0 means that `new_cli` does not reach this node: compare `RPC_PORT`
+and the data directory.
 
 Expected:
 
@@ -210,10 +261,27 @@ Expected:
 - `getblockhash 0` answers `4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a`;
 - `getblockcount` answers `0`.
 
-Make this command a new unit with a name of its own, for example `waystone-v3-node`, and leave the old unit file as it is;
-a drop-in would change the old unit and close the way back. Stop the node started above (`new_cli stop`), then
-`systemctl enable --now` the new unit and repeat the three checks. The services of section 6 get new units in the same
-way.
+Make this command a new unit with a name of its own, here `waystone-v3-node`, and leave the old unit file as it is;
+a drop-in would change the old unit and close the way back. In the unit leave out `-daemonwait` and use `Type=exec`, so
+that systemd watches the node itself and does not wait for its start; set `TimeoutStopSec=600`, so that a long shutdown
+is not cut off; add no `-pid` option, the node accepts only its default. End the node started above before the unit
+starts:
+
+```bash
+new_cli stop
+wait_for 120 "the node started by hand has ended" node_gone &&   # ok, only then the unit starts
+  systemctl enable --now waystone-v3-node &&
+  wait_for 120 "the node of the unit answers" node_up new_cli   # ok, then repeat the three checks
+```
+
+- `TIMEOUT` of the first wait: the node still writes its state and holds its directory and ports; the unit would fail. The
+  end of `debug.log` shows how far it is; repeat the wait.
+- `TIMEOUT` of the second: `systemctl enable --now` returns, and the unit is `active`, before the node answers. When
+  `systemctl is-active waystone-v3-node` still says `active`, the node is loading: read `debug.log` and repeat the wait.
+  `failed`, or `activating` with `Restart=` in the unit, means that it ended; `journalctl -u waystone-v3-node` has the
+  reason, for example a flag that differs from the command above.
+
+The services of section 6 get new units in the same way.
 
 ## 6. Switch the producer, electrs and the site
 
@@ -223,10 +291,22 @@ way.
    ```bash
    # run as waystone-producer
    PRODUCER_DIR="$NEW/producer" WAYSTONE_RPC_PORT="$RPC_PORT" node "$APP/site/bin/site.mjs" producer
-   curl -s http://127.0.0.1:4082/health    # "ok":true, "lastError":null, "blocks" grows
+   ```
+
+   ```bash
+   BEFORE="$(new_cli getblockcount)"
+   mined() { [ "$(new_cli getblockcount)" -gt "$BEFORE" ]; }
+   systemctl enable --now waystone-v3-producer
+   wait_for 60 "the producer answers" curl -sf -m 5 http://127.0.0.1:4082/health   # ok
+   wait_for 120 "the first block" mined    # ok; at least four times WAYSTONE_BLOCK_INTERVAL_S
+   curl -s http://127.0.0.1:4082/health    # "ok":true, "lastError":null, "blocks" at least 1
    new_cli getblockcount                   # grows by one per interval
    cat "$NEW/producer/genesis"             # 4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
    ```
+
+   The producer mines its first block one interval after its start, not at once; until then `blocks` is 0. `TIMEOUT` of the
+   first wait: the producer has ended or not started, its log says why (see below). `TIMEOUT` of the second: `lastError`
+   in `/health` and the log name the reason; with `lastError` null compare the interval with the bound.
 
    The first start writes the genesis hash into the file `genesis` of its `PRODUCER_DIR`, and every start checks it, with
    and without the submission queue. With a directory of another chain, or one without that file that already holds
@@ -240,9 +320,15 @@ way.
    database belongs to the old chain and stays where it is.
 
    ```bash
+   at_tip() { [ "$(curl -sf -m 5 http://127.0.0.1:3003/blocks/tip/height)" -ge "$(new_cli getblockcount)" ]; }
+   systemctl enable --now waystone-v3-electrs
+   wait_for 300 "electrs has the node's height" at_tip   # ok
    curl -s http://127.0.0.1:3003/block-height/0      # 4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
-   curl -s http://127.0.0.1:3003/blocks/tip/height   # the node's height
+   curl -s http://127.0.0.1:3003/blocks/tip/height   # the node's height, or one less just after a block
    ```
+
+   electrs answers only after its first indexing. `TIMEOUT` while the unit is `active` and its log goes on: repeat the
+   wait. A unit that has ended, or a log that repeats the same error, is a failure: check the login file and the paths.
 
 3. **Explorer and pages.** The backend runs from `$NEW/release/waystone-explorer/mempool/backend` with its unchanged
    configuration. If that has `CACHE_ENABLED` true, use a copy of it with a new `CACHE_DIR`: a cache of the old chain
@@ -251,11 +337,23 @@ way.
    `$NEW/release/waystone-site/www` as the root of the pages; test the configuration, then reload.
 
    ```bash
+   # served PATH: the public site answers with the file of the release
+   served() { [ "$(curl -sf -m 10 "https://waystone.info$1" | sha256sum)" = "$(sha256sum <"$NEW/release/waystone-site/www$1")" ]; }
+   systemctl enable --now waystone-v3-backend waystone-v3-status
+   nginx -t && systemctl reload nginx
+   wait_for 120 "every service is ok" curl -sf -m 10 https://waystone.info/status.json    # ok
+   wait_for 60 "the new pages" served /node/waystone-experimental-v31.3.patch             # ok
+   wait_for 60 "the new licences" served /licenses/waystone-branding-v3.3.2.patch         # ok
    curl -s https://waystone.info/status.json
    curl -s https://waystone.info/api/block-height/0
    curl -s https://waystone.info/node/waystone-experimental-v31.3.patch | sha256sum       # section 1
    curl -s https://waystone.info/licenses/waystone-branding-v3.3.2.patch | sha256sum      # section 1
    ```
+
+   `status.json` answers with HTTP status 503 until the node, electrs, the backend and the producer are all in order, which
+   takes a moment after the start of the last one. After `TIMEOUT` of the first wait the plain `curl -s` shows which
+   service is missing; read the log of that one. A reload of nginx returns before the new configuration serves every
+   request; `TIMEOUT` of the other two means that nginx still has the old root or that a cache in front of it answers.
 
    Expected: `status.json` has `"ok":true`, `"rulesVersion":3` and the genesis hash; the second answers the genesis hash;
    `/network/` names the "DFX test network v3".
@@ -277,8 +375,15 @@ every start: `waystone welcome grant reserve` with `address`. Take it from there
 ```bash
 RESERVE=bcrt1q...                                    # from the log of the sync service
 PRODUCER_DIR="$NEW/producer" WAYSTONE_RPC_PORT="$RPC_PORT" node "$APP/site/bin/site.mjs" fund "$RESERVE"   # as root
-sleep 60; cat "$NEW/producer/fund-last.json"         # blockhash, height, matureAtHeight
+handled() { ! test -e "$NEW/producer/fund-request.json"; }
+wait_for 120 "the producer has handled the request" handled   # ok; at least four times the block interval
+cat "$NEW/producer/fund-last.json"                   # address, blockhash, height, matureAtHeight
 ```
+
+`TIMEOUT` means that the request still waits for a block, not that it is lost: do not repeat the command and do not delete
+the file; look at `lastError` in the producer's `/health` and repeat the wait. After `ok` the file must show the reserve
+address and a height above that of the request before; the file missing or unchanged means that the producer dropped the
+request, and its log says why.
 
 Expected: `funding request for bcrt1q…: the next producer block pays its coinbase of 5000000000 sats there; …`. An error
 such as `the coinbase of block N pays 0 sats (no subsidy left)` or `wrong node: …` requests nothing; stop there. `no
@@ -293,14 +398,21 @@ minutes at 30 s per block:
 new_cli scantxoutset start "[\"addr($RESERVE)\"]"    # success true, 5 unspents, total_amount 250.00000000
 ```
 
+`Scan already in progress` means that another scan runs at this moment, for example one of the sync service; repeat the
+command.
+
 ## 8. wallet-api, then the app
 
 1. wallet-api with generation 3 and its migration reaches DEV through its normal release. Its settings stay: the same
    RPC port, login file, queue port and token file. Expected: the log of the sync service names the reserve address and
-   no `unavailable`; the live routes answer with `"rulesVersion":3`.
+   no `unavailable`; the live routes answer with `"rulesVersion":3`. Entries from before the switch of the node or from
+   the start of the service do not count, only the newest state. When it is still `unavailable` ten minutes after the
+   start although the three checks of section 5 hold, look at the login and its methods (section 4) and at the settings of
+   wallet-api; it signs nothing meanwhile, and the node and the site need not go back.
 2. The app with generation 3 follows through its normal release. Expected: a new wallet shows a `bcrt1z…` address and,
    after a block, a confirmed grant of 10,000 sats; the explorer shows the grant; a payment of that wallet is mined and
-   its page shows key type `0x43` with three signatures and "not verified by the explorer".
+   its page shows key type `0x43` with three signatures and "not verified by the explorer". No grant can be paid before
+   the node has reached `matureAtHeight` of the first coinbase of section 7; test the grant after that.
 
 An account of generation 2 gets a new address. Its old coins stay on the old chain and are not carried over.
 
@@ -313,22 +425,42 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
 
    ```bash
    for unit in "${NEW_UNITS[@]}"; do systemctl disable --now "$unit"; done
-   systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each
-   pgrep -a bitcoind || echo stopped        # stopped
+   systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each unit that exists
+   systemctl is-active "${NEW_UNITS[@]}"    # inactive (or failed), for each
+   new_cli stop                             # ends a node started by hand; "Could not connect" when none runs
+   wait_for 600 "no bitcoind runs" node_gone   # ok, only then go on
    ```
 
-2. Enable and start the old units, unchanged, in the order node, producer, electrs, backend, status service. Undo what
-   section 5 changed besides (a timer, cron). Give nginx its old roots and reload.
+   `TIMEOUT` means that a new node still runs and holds the ports. Do not start an old unit then. Find the process with
+   the `pgrep -af` of section 3; when its `debug.log` shows no shutdown, end it with `kill <pid>`, never with `kill -9`,
+   and repeat the wait.
+
+2. Enable and start the old units, unchanged: first the node alone, and the others (producer, electrs, backend, status
+   service) only when it answers. Undo what section 5 changed besides (a timer, cron). Give nginx its old roots and
+   reload.
 
    ```bash
-   for unit in waystone-node waystone-producer waystone-electrs waystone-backend waystone-status; do   # names of OLD_UNITS
-     systemctl enable --now "$unit"
-   done
+   systemctl enable --now waystone-node            # the names of OLD_UNITS
+   wait_for 600 "the old node answers" node_up old_cli &&   # ok, only then the others start
+     for unit in waystone-producer waystone-electrs waystone-backend waystone-status; do
+       systemctl enable --now "$unit"
+     done
+   ```
+
+   ```bash
+   old_site() { [ "$(curl -sf -m 10 https://waystone.info/api/block-height/0)" = 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206 ]; }
+   wait_for 300 "the old site answers" old_site    # ok, after the reload of nginx
    systemctl is-enabled "${OLD_UNITS[@]}"   # as written down in section 3
    systemctl is-active "${OLD_UNITS[@]}"    # active, for each
    ```
 
-3. Check the old chain:
+   `TIMEOUT` of the old node: when its unit is `active` or `activating` it may still load its chain, longer than usual if
+   section 5 showed `Result=timeout`. Read its `debug.log`; while that goes on, repeat the wait, and neither restart the
+   node nor start it with `-reindex`. When the unit has ended, `journalctl -u waystone-node` has the reason. `TIMEOUT` of
+   the site: electrs answers only after it has caught up; read the logs of electrs and of the backend and check the
+   configuration of nginx.
+
+3. Check the old chain, after the `ok` of the old node:
 
    ```bash
    old_cli getblockhash 0                         # 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206

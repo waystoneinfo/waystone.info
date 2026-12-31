@@ -133,6 +133,18 @@ as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
 site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
 
+# Waits until no process matches the pgrep arguments, at most SECONDS; fails when one still runs. `bitcoin-cli stop`
+# answers before the node has written its state and ended, and from then on the process is no longer named bitcoind.
+wait_for_end() { # SECONDS PGREP_ARGUMENT...
+  local tries="$1"
+  shift
+  for _ in $(seq "${tries}"); do
+    pgrep "$@" >/dev/null 2>&1 || return 0
+    sleep 1
+  done
+  return 1
+}
+
 # Per service user and address family: one rule rejects every packet that does not leave over lo, one rejects DNS
 # (port 53 over any interface, so also the local resolver on 127.0.0.53). `smoke` asserts that both stay at 0.
 FIREWALL_RULES=("! -o lo -j REJECT" "-p udp --dport 53 -j REJECT" "-p tcp --dport 53 -j REJECT")
@@ -632,8 +644,12 @@ peer_check() {
   local height
   height="$(as_user "${cli[@]}" getblockcount 2>/dev/null || echo -1)"
   as_user "${cli[@]}" stop >/dev/null 2>&1 || true
-  sleep 3
-  rm -rf "${dir}"
+  if wait_for_end 120 -u "${USER_NAME}" -f -- "-datadir=${dir}( |\$)"; then
+    rm -rf "${dir}"
+  else
+    echo "the second node still runs 120 s after its stop" >&2
+    result=1
+  fi
   echo "{\"synced\":$([[ ${result} == 0 ]] && echo true || echo false),\"height\":${height},\"tip\":\"${peer_hash}\",\"peers\":${peers},\"invalidTips\":${invalid}}" \
     >"${EVIDENCE}/peer.json"
   [[ "${result}" == 0 && "${invalid}" == 0 && "${peers}" -ge 1 ]]
@@ -810,9 +826,14 @@ down() {
   fi
   pkill -u "${BACKEND_USER}" -f "dist/index.js" 2>/dev/null || true
   pkill -u "${ELECTRS_USER}" -x electrs 2>/dev/null || true
-  if [[ -x "${CORE_BIN}/bitcoin-cli" ]]; then node_cli stop 2>/dev/null || true; fi
-  sleep 3
+  if [[ -x "${CORE_BIN}/bitcoin-cli" ]] && node_cli stop 2>/dev/null; then
+    wait_for_end 120 -u "${USER_NAME}" || log "the node still runs 120 s after its stop"
+  fi
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done
+  # Nothing is deleted under a process that still writes, and the next `up` finds the ports free.
+  for user in "${SERVICE_USERS[@]}"; do
+    wait_for_end 60 -u "${user}" || die "a process of ${user} still runs; ${STATE} and ${SITE_STATE} are not deleted"
+  done
   # No distro nginx either (an Ubuntu package install would have started it on 0.0.0.0:80).
   distro_nginx_off
   firewall off

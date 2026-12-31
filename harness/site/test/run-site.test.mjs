@@ -460,6 +460,47 @@ test('up, smoke, reset and down touch only state directories that up created its
   rmSync(root, { recursive: true });
 });
 
+test('down waits for the node and every service to end before it deletes anything, and gives up after a bound', () => {
+  const { root, calls, state, site, stub, run, marker } = sandbox();
+  // `pgrep -u` finds a process for the first `left` calls; any other pgrep finds none.
+  const running = (left) => {
+    writeFileSync(join(root, 'left'), `${left}\n`);
+    stub(
+      'pgrep',
+      `echo "pgrep $*" >>"${calls}"\n[ "$1" = -u ] || exit 1\nread -r left <"${root}/left"\n` +
+        `[ "$left" -gt 0 ] || exit 1\necho $((left - 1)) >"${root}/left"`,
+    );
+  };
+  stub('runuser', `echo "runuser $*" >>"${calls}"`); // the node accepts `stop`
+  for (const dir of [state, site]) {
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, marker), '');
+  }
+  writeFileSync(join(state, 'bin', 'bitcoin-cli'), '', { mode: 0o755 });
+
+  running(1e6);
+  const stuck = run('down');
+  assert.equal(stuck.status, 1);
+  assert.match(stuck.stdout, /the node still runs 120 s after its stop/);
+  assert.match(stuck.stderr, /a process of waystone-explorer still runs; .* are not deleted/);
+  for (const dir of [state, site]) assert.ok(existsSync(join(dir, marker)), dir);
+
+  running(5);
+  const down = run('down');
+  assert.equal(down.status, 0, down.stderr);
+  const stop = down.calls.findIndex((call) => /^runuser .* stop$/.test(call));
+  const kill = down.calls.findIndex((call) => /^pkill -u \S+$/.test(call)); // the first signal to every process of a user
+  assert.ok(stop >= 0 && stop < kill, down.calls.join('\n'));
+  // Five times running, then gone: no signal to the node before it ended by itself
+  assert.deepEqual(down.calls.slice(stop + 1, kill), Array(6).fill('pgrep -u waystone-explorer'));
+  for (const dir of [state, site]) assert.equal(existsSync(dir), false);
+
+  // The second node of `smoke` as well
+  const peer = /^peer_check\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(peer, /stop >[^\n]*\n {2}if wait_for_end 120 [^\n]*-datadir=\$\{dir\}[^\n]*; then\n {4}rm -rf "\$\{dir\}"\n/);
+  rmSync(root, { recursive: true });
+});
+
 test('up reports a site that already answers as success only with its own state and a node of this network', () => {
   const { root, calls, state, site, stub, run, marker } = sandbox();
   // A healthy site answers on the port, and `answer` is what the node of the state directory says.
