@@ -10,7 +10,8 @@ new chain. The drafts are not active Bitcoin consensus and the coins of both cha
 1. The old chain is never deleted, moved or opened by the new node. Everything new gets new directories.
 2. Never run `run-site.sh` on the host: `down` and `reset` delete the node's data directory and the producer's state.
    They refuse a directory that `run-site.sh up` of this version did not create (it has no file
-   `.created-by-run-site`), and so refuse the old chain; never create that file by hand. On the host use the host's own
+   `.created-by-run-site`), and so refuse the old chain; never create that file by hand. Other directories in its settings do
+   not make it safe: `down` ends every process of the service users, so also the old node. On the host use the host's own
    service manager.
 3. Stop at the first check that does not show the expected output, and go back (section 9). A program that is still
    starting or ending is no such check: every step that has to wait does so with `wait_for` (section 3), and the checks
@@ -151,7 +152,19 @@ node_gone() { # DATADIR: succeeds when no bitcoind of this data directory runs; 
     esac
   done <<<"$list"
 }
+end_node() { # DATADIR: a clean shutdown (SIGTERM) of the bitcoind of exactly this data directory, and of no other process
+  local dir="${1:?data directory}" pid args
+  while read -r pid args; do
+    case " $args " in
+      *" -datadir=$dir "*) echo "ending $pid $args"; kill "$pid" ;;
+    esac
+  done < <(pgrep -af '^([^ ]*/)?bitcoind( |$)')
+}
 ```
+
+Never end a node with `new_cli stop` or `old_cli stop`: both nodes have the same RPC port and logins, so the call reaches
+whichever node runs, also the old one. `end_node` signals only a process that names the data directory in its line; it
+prints each one and prints nothing when there is none.
 
 Compare the data directory of the old node first, while it runs; the waits for its end find it only by this text:
 
@@ -288,8 +301,7 @@ complete. Do not start a second one and do not go back before it has ended:
 
 1. `node_gone "$NEW/node"` shows the process and its ID; compare the directory in its line. When it shows nothing, the node
    has ended.
-2. When it still runs, end it: `new_cli stop` where RPC answers, otherwise `kill <pid>`; never `kill -9`, never a start with
-   `-reindex`.
+2. When it still runs, end it: `end_node "$NEW/node"`; never `kill -9`, never a start with `-reindex`.
 3. `wait_for 600 "the new node has ended" node_gone "$NEW/node"`. After `TIMEOUT` read `debug.log` and repeat the wait.
 
 Only after this `ok` read in `debug.log` what took so long, and start again, with a longer bound when the node was only
@@ -311,14 +323,15 @@ exactly the path that `"$NEW/node"` stands for (`echo "$NEW/node"`), without quo
 before the unit starts:
 
 ```bash
-new_cli stop
+end_node "$NEW/node"                     # "ending …" with the line of the node started above
 wait_for 120 "the node started by hand has ended" node_gone "$NEW/node" &&   # ok, only then the unit starts
   systemctl enable --now waystone-v3-node &&
   wait_for 120 "the node of the unit answers" node_up new_cli   # ok, then repeat the three checks
 ```
 
 - `TIMEOUT` of the first wait: the node still writes its state and holds its directory and ports; the unit would fail. The
-  end of `debug.log` shows how far it is; repeat the wait.
+  end of `debug.log` shows how far it is; repeat the wait. When `node_gone "$NEW/node"` alone shows a line without
+  `-datadir=` or `cannot tell`, section 9 step 1 says what that means; signal nothing then.
 - `TIMEOUT` of the second: `systemctl enable --now` returns, and the unit is `active`, before the node answers. When
   `systemctl is-active waystone-v3-node` still says `active`, the node is loading: read `debug.log` and repeat the wait.
   `failed`, or `activating` with `Restart=` in the unit, means that it ended; `journalctl -u waystone-v3-node` has the
@@ -471,21 +484,19 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each unit that exists
    systemctl is-active "${NEW_UNITS[@]}"    # inactive (or failed), for each
    pgrep -af '^([^ ]*/)?bitcoind( |$)'      # which node runs: see -datadir= in its line; nothing when none runs
-   while read -r pid args; do               # ends a new node that was started by hand, and no other node
-     case " $args " in
-       *" -datadir=$NEW/node "*) echo "ending $pid $args"; kill "$pid" ;;
-     esac
-   done < <(pgrep -af '^([^ ]*/)?bitcoind( |$)')
+   end_node "$NEW/node"                     # ends a new node that was started by hand, and no other node
    wait_for 600 "the new node has ended" node_gone "$NEW/node"   # ok, only then go on
    node_gone "$OLD_NODE"                    # shows nothing, or an old node that still runs
    ```
 
-   Do not use `new_cli stop` here: both nodes have the same port and logins, so it would stop an old node that was never
-   stopped. `kill` without an option goes to the one process and is a clean shutdown as well.
+   `TIMEOUT` means that it is not established that no new node runs. Do not start an old unit then. `node_gone "$NEW/node"`
+   alone shows which case it is:
 
-   `TIMEOUT` means that a new node still runs and holds the ports. Do not start an old unit then. Find the process with
-   `node_gone "$NEW/node"` and compare the directory in its line; when its `debug.log` shows no shutdown, end it with
-   `kill <pid>`, never with `kill -9`, and repeat the wait.
+   - a line with `-datadir=` and the path of `$NEW/node`: the new node still runs and holds the ports. When its `debug.log`
+     shows no shutdown, call `end_node "$NEW/node"` again, never `kill -9`; then repeat the wait.
+   - a line without `-datadir=`: a process that is not identified. Never signal it, it can be the old node. Compare it with
+     the list written down in section 3, and see there how to go on.
+   - `cannot tell`: `pgrep` failed and nothing is known about any node. Signal nothing; repeat the wait when `pgrep` works.
 
    A line of the last command is the old node, not a new one. Do not stop it; step 2 leaves it as it is when its unit runs
    it and it answers, and otherwise waits for its end.
@@ -495,9 +506,10 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    reload.
 
    ```bash
-   # the names of OLD_UNITS; the old node has ended, or its unit runs it and it answers, so it was never stopped
-   old_ready() { node_gone "$OLD_NODE" || { timeout 10 systemctl is-active --quiet waystone-node && node_up old_cli; }; }
-   wait_for 600 "the old node has ended or was never stopped" old_ready &&   # ok, only then its unit starts
+   # the names of OLD_UNITS; no new node runs, and the old node has ended or its unit runs it and it answers
+   old_runs() { timeout 10 systemctl is-active --quiet waystone-node && node_up old_cli; }   # it was never stopped
+   old_ready() { node_gone "$NEW/node" && { node_gone "$OLD_NODE" || old_runs; }; }
+   wait_for 600 "no new node, and the old one has ended or was never stopped" old_ready &&   # ok, only then its unit starts
      systemctl enable --now waystone-node &&
      wait_for 600 "the old node answers" node_up old_cli &&   # ok
      systemctl is-active waystone-node &&                     # active, only then the others start
@@ -506,9 +518,11 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
      done
    ```
 
-   `TIMEOUT` of the first wait: an old node still runs, and its unit was not started, because a unit that starts next to it
-   fails and with `Restart=no` stays stopped. Look at it with `node_gone "$OLD_NODE"` and at the end of its `debug.log`.
-   While it loads its chain or shuts down, repeat the block. When it does neither and its unit is not `active`, something
+   `TIMEOUT` of the first wait: the old unit was not started, because a unit that starts next to another node fails and with
+   `Restart=no` stays stopped. First call `node_gone "$NEW/node"`: when it shows anything, go back to the `TIMEOUT` of step 1.
+   A line without `-datadir=` that section 3 identified as the old node never gives an `ok`: when its unit is `active` and
+   `node_up old_cli` answers, it was never stopped, so run the commands behind this wait without it.
+   Otherwise look at the old node with `node_gone "$OLD_NODE"` and at the end of its `debug.log`. While it loads its chain or shuts down, repeat the block. When it does neither and its unit is not `active`, something
    else started it: end it as in section 5, then repeat the block.
 
    Anything but `active` after the `ok` of the second wait: the node that answers is not the one of the unit. The other

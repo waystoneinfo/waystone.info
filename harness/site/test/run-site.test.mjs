@@ -608,31 +608,44 @@ test('the way back of the rollout runbook ends only the new node and starts the 
   const bash = (script, env) =>
     spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
 
-  const loop = /^ {3}while read -r pid args; do[\s\S]*?^ {3}done [^\n]*$/m.exec(back)?.[0];
-  assert.ok(loop, 'the loop that ends the new node');
-  const ended = (list) =>
-    bash(`NEW=/new\npgrep() { printf '%s' "$LIST"; }\nkill() { echo "kill $*"; }\n${loop}`, { LIST: list })
+  const helper = /^end_node\(\) \{[\s\S]*?^\}$/m.exec(text)?.[0];
+  assert.ok(helper, 'end_node in the runbook');
+  const ended = (list, status = 0) =>
+    bash(
+      `pgrep() { printf '%s' "$LIST"; return ${status}; }\nkill() { echo "kill $*"; }\n${helper}\nend_node /new/node`,
+      { LIST: list },
+    )
       .stdout.split('\n')
       .filter((line) => line.startsWith('kill'));
-  const others = '7 /old/bin/bitcoind -datadir=/old/node -server=1\n8 bitcoind -datadir=/new/node2\n9 bitcoind\n';
-  assert.deepEqual(ended(''), []);
+  const old = '7 /old/bin/bitcoind -datadir=/old/node -server=1\n';
+  const others = `${old}8 bitcoind -datadir=/new/node2\n9 bitcoind\n`;
+  assert.deepEqual(ended('', 1), []);
+  assert.deepEqual(ended('', 2), []); // pgrep fails
+  assert.deepEqual(ended(old), [], 'only the old node runs');
   assert.deepEqual(ended(others), []);
   assert.deepEqual(ended(`${others}10 /new/bin/bitcoind -datadir=/new/node -server=1\n`), ['kill 10']);
-  assert.doesNotMatch(/```bash\n([\s\S]*?)```/.exec(back)[1], /new_cli/);
 
-  const ready = /^ {3}old_ready\(\) \{.*\}$/m.exec(back)?.[0];
-  assert.ok(ready, 'old_ready');
-  for (const [gone, active, up, status] of [
-    [0, 1, 1, 0], // it has ended
-    [1, 0, 0, 0], // its unit runs it and it answers: never stopped
-    [1, 0, 1, 1], // it loads or ends
-    [1, 1, 0, 1], // it runs without its unit
+  // No block ends a node over the RPC port that both nodes share, or by a signal of its own; the bounded wait follows.
+  const blocks = [...text.matchAll(/^ *```bash\n([\s\S]*?)^ *```$/gm)].map((match) => match[1]).join('\n');
+  assert.doesNotMatch(blocks, /\b(?:\w+_cli|bitcoin-cli)\b[^\n]*\bstop\b|systemctl stop|pkill/);
+  assert.equal([...blocks.matchAll(/\bkill\b/g)].length, 1, 'only end_node signals');
+  assert.equal([...blocks.matchAll(/^ *end_node "\$NEW\/node" [^\n]*\n *wait_for \d+ "[^"]*" node_gone "\$NEW\/node"/gm)].length, 2);
+
+  const ready = /^ {3}old_runs\(\) \{.*\n {3}old_ready\(\) \{.*\}$/m.exec(back)?.[0];
+  assert.ok(ready, 'old_runs and old_ready');
+  for (const [newGone, oldGone, active, up, status] of [
+    [0, 0, 1, 1, 0], // both have ended
+    [0, 1, 0, 0, 0], // its unit runs the old node and it answers: never stopped
+    [0, 1, 0, 1, 1], // the old node loads or ends
+    [0, 1, 1, 0, 1], // the old node runs without its unit
+    [1, 0, 1, 1, 1], // the new node still runs, or nothing is known about it
+    [1, 1, 0, 0, 1], // the same, and a node answers on the shared port
   ]) {
     const result = bash(
-      `OLD_NODE=/old/node\nnode_gone() { return ${gone}; }\ntimeout() { return ${active}; }\n` +
-        `node_up() { return ${up}; }\n${ready}\nold_ready`,
+      `NEW=/new OLD_NODE=/old/node\nnode_gone() { [ "$1" = /new/node ] && return ${newGone}; return ${oldGone}; }\n` +
+        `timeout() { return ${active}; }\nnode_up() { return ${up}; }\n${ready}\nold_ready`,
     );
-    assert.equal(result.status, status, `gone ${gone}, active ${active}, up ${up}: ${result.stderr}`);
+    assert.equal(result.status, status, `${[newGone, oldGone, active, up]}: ${result.stderr}`);
   }
   assert.match(back, / old_ready &&[^\n]*\n {5}systemctl enable --now waystone-node &&\n/);
 });
