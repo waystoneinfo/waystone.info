@@ -2,8 +2,12 @@
 // ../sources.json (the pins), the node patch (the rules), the fixtures and vectors (the results), the runbook.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decodeSegwitAddress, encodeSegwitAddress } from '../lib/bech32.mjs';
 import {
   BLOCK_INTERVAL_S,
@@ -307,6 +311,26 @@ test('the recorded results belong to this node patch, and to the vectors and cas
   const { total, passed, ...verdicts } = VERIFICATION.transactionsRulesOn;
   assert.deepEqual([total, passed, verdicts], [cases.length, cases.length, { valid, refused: cases.length - valid }]);
   assert.equal(VERIFICATION.transactionsRulesOff.total, cases.length);
+});
+
+// The generator of the SHRINCS vectors takes minutes, so only ../regtest-node/run.sh counts those.
+test('the generator of more secp521r1 vectors makes as many as the recorded run checked', (t) => {
+  if (spawnSync('python3', ['--version']).status !== 0) {
+    t.skip('python3 is not installed');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'waystone-vectors-'));
+  const [points, schnorr] = ['points.csv', 'schnorr.csv'].map((name) => join(dir, name));
+  const script = fileURLToPath(at('regtest-node/reference/secp521r1_vectors.py'));
+  const made = spawnSync('python3', [script, points, schnorr], {
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  });
+  assert.equal(made.status, 0, made.stderr);
+  const rows = (path) => readFileSync(path, 'utf8').trim().split('\n').length - 1;
+  assert.equal(rows(points), VERIFICATION.secp521r1MoreEncodings.total);
+  assert.equal(rows(schnorr), VERIFICATION.secp521r1MoreSignatures.total);
+  rmSync(dir, { recursive: true });
 });
 
 test('/standard/: the status comes first, in plain words, without an endorsement', () => {
