@@ -25,7 +25,7 @@ wallet-api looks for a field the new node no longer reports and is unavailable a
 | --- | --- | --- |
 | This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
 | Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
-| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `ec643721a7c6e3596c5f9c916ffdc15936c0645100f539fded061950eed2e192` | `sha256sum` |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `a3fa1094479670f937de2129e9cf2c5c5d72d3d3b60e2fb1e71e415d4d3396cc` | `sha256sum` |
 | SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
 | Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `12adfef7d75227c5ad3baacddd3a58e509cddd2678189098fa1d8a1a2bcec7e1` | `sha256sum` |
 | mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |

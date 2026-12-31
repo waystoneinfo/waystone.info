@@ -19,7 +19,7 @@ index ad18115bbc5f50b67592e3820a6cbc7c2524d38e..523560dc82f9cc238e5d732d6f6d0b14
  
  if(WITH_ZMQ)
 diff --git a/src/chainparams.cpp b/src/chainparams.cpp
-index 32c3bff734820bd24bde2b3fa640b99e22328fe9..cc668ccf82d28faf721912f3541b9e0140f5e983 100644
+index 32c3bff734820bd24bde2b3fa640b99e22328fe9..ff758ab995533b0318b62f430a109c4d33f25004 100644
 --- a/src/chainparams.cpp
 +++ b/src/chainparams.cpp
 @@ -13,6 +13,7 @@
@@ -38,6 +38,19 @@ index 32c3bff734820bd24bde2b3fa640b99e22328fe9..cc668ccf82d28faf721912f3541b9e01
  
      for (const std::string& arg : args.GetArgs("-testactivationheight")) {
          const auto found{arg.find('@')};
+@@ -105,6 +107,12 @@ void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& opti
+             throw std::runtime_error(strprintf("Invalid deployment (%s)", vDeploymentParams[0]));
+         }
+     }
++
++    // The rules of the DFX test network v3 are fixed. With a later activation height, for example, CHECKLOCKTIMEVERIFY and
++    // CHECKSEQUENCEVERIFY would do nothing in Wayscript below that height.
++    if (options.waystone_rules_version != 0 && (options.enforce_bip94 || !options.activation_heights.empty() || !options.version_bits_parameters.empty())) {
++        throw std::runtime_error("-testactivationheight, -vbparams and -test=bip94 change the consensus rules and cannot be combined with -waystoneexperimental.");
++    }
+ }
+ 
+ static std::unique_ptr<const CChainParams> globalChainParams;
 diff --git a/src/chainparamsbase.cpp b/src/chainparamsbase.cpp
 index d816d1af91c35437fd7b47f46b27983c0e553fb7..eae2e38cee5b5ca15aa6b7bb81c27cac0dcd75db 100644
 --- a/src/chainparamsbase.cpp
@@ -51,10 +64,10 @@ index d816d1af91c35437fd7b47f46b27983c0e553fb7..eae2e38cee5b5ca15aa6b7bb81c27cac
      argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
 diff --git a/src/common/init.cpp b/src/common/init.cpp
-index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d45447293ec3e82 100644
+index 7a1d664c659012fac3eb2b8381248826e084a08e..920ddb77f703b8832249eaee0a0c9699b4711ab2 100644
 --- a/src/common/init.cpp
 +++ b/src/common/init.cpp
-@@ -3,18 +3,145 @@
+@@ -3,18 +3,188 @@
  // file COPYING or http://www.opensource.org/licenses/mit-license.php.
  
  #include <chainparams.h>
@@ -80,26 +93,31 @@ index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d454472
  
  namespace common {
 +namespace {
-+/** Marks a directory with chain data of the Waystone rules; holds waystone::RULES_VERSION. */
++/** Marks a network directory with chain data of the Waystone rules; holds waystone::RULES_VERSION. */
 +constexpr const char* WAYSTONE_MARKER{"waystone_rules_version"};
 +
-+/** Whether chain data is in a directory. In `own`, a directory of this node, anything in "blocks" counts. */
-+bool HoldsChain(const fs::path& dir, bool own)
++std::string Quoted(const fs::path& path) { return strprintf("%s", fs::quoted(fs::PathToString(path))); }
++
++/** Whether a network directory holds data of any chain. */
++bool HoldsChain(const fs::path& dir)
 +{
 +    for (const char* name : {"chainstate", "chainstate_snapshot", "indexes"}) {
 +        if (fs::exists(dir / name)) return true;
 +    }
 +    const fs::path blocks{dir / "blocks"};
-+    if (!fs::is_directory(blocks)) return own && fs::exists(blocks);
++    if (!fs::is_directory(blocks)) return false;
 +    for (const auto& entry : fs::directory_iterator(blocks)) {
 +        const std::string name{fs::PathToString(entry.path().filename())};
-+        if (own || name == "index" || name == "xor.dat" || name.starts_with("blk") || name.starts_with("rev")) return true;
++        if (name == "index" || name == "xor.dat" || name.starts_with("blk") || name.starts_with("rev")) return true;
 +    }
 +    return false;
 +}
 +
-+/** The reason why a directory belongs to another chain, if it does. */
-+std::optional<std::string> CheckWaystoneDirectory(const fs::path& dir, int rules_version, bool own)
++/**
++ * The reason why a network directory belongs to another chain, if it does. A node without the rules (version 0) only looks
++ * for the marker.
++ */
++std::optional<std::string> CheckChain(const fs::path& dir, int rules_version)
 +{
 +    const fs::path marker{dir / WAYSTONE_MARKER};
 +    if (fs::symlink_status(marker).type() != fs::file_type::not_found) {
@@ -107,100 +125,138 @@ index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d454472
 +        std::ifstream{marker.std_path()} >> content;
 +        if (rules_version != 0 && content == ToString(rules_version)) return std::nullopt;
 +        return strprintf("Directory %s holds a chain of version '%s' of the experimental Waystone rules, but this node was started %s. Nothing was changed. Use another -datadir.",
-+                         fs::quoted(fs::PathToString(dir)), content,
-+                         rules_version ? strprintf("with version %d", rules_version) : "without -waystoneexperimental");
++                         Quoted(dir), content, rules_version ? strprintf("with version %d", rules_version) : "without -waystoneexperimental");
 +    }
-+    if (rules_version == 0 || !HoldsChain(dir, own)) return std::nullopt;
++    if (rules_version == 0 || !HoldsChain(dir)) return std::nullopt;
 +    return strprintf("Directory %s holds a chain without version %d of the experimental Waystone rules. Nothing was changed. Start -waystoneexperimental with a new, empty -datadir.",
-+                     fs::quoted(fs::PathToString(dir)), rules_version);
++                     Quoted(dir), rules_version);
 +}
 +
-+/** The reason why a path is in a directory of another chain, as it is written or where its links lead, if it is. */
-+std::optional<std::string> CheckWaystonePath(const fs::path& path, int rules_version)
++/**
++ * The reason why a path is in a data directory of another chain, if it is: neither it nor a directory above it, as it is
++ * written or where its links lead, may be a network directory of such a chain, or the data directory above one. `own` is
++ * the network directory of this node.
++ */
++std::optional<std::string> CheckAbove(const fs::path& path, int rules_version, const fs::path& own = {})
 +{
 +    for (const fs::path& start : {path, fs::path{fs::weakly_canonical(path)}}) {
 +        for (fs::path dir{start};; dir = dir.parent_path()) {
 +            if (fs::is_symlink(fs::symlink_status(dir)) && !fs::exists(dir)) {
-+                return strprintf("%s is a link to nothing, so its chain cannot be checked. Nothing was changed.", fs::quoted(fs::PathToString(dir)));
++                return strprintf("%s is a link to nothing, so its chain cannot be checked. Nothing was changed.", Quoted(dir));
 +            }
-+            if (auto error{CheckWaystoneDirectory(dir, rules_version, /*own=*/false)}) return error;
++            for (const char* network : {"", "testnet3", "testnet4", "signet", "regtest"}) {
++                const fs::path net_dir{*network ? dir / network : dir};
++                if (!own.empty() && fs::weakly_canonical(net_dir) == own) continue;
++                if (auto error{CheckChain(net_dir, rules_version)}) return error;
++            }
 +            if (dir == dir.parent_path()) break;
 +        }
 +    }
 +    return std::nullopt;
 +}
 +
++/** A path outside the network directory that an option can make this node write to. */
++struct OptionPath {
++    std::string option;
++    fs::path path;
++};
++
 +/**
-+ * EXPERIMENTAL Waystone rules: chain data of another chain, or of another generation of the rules, is neither read nor
-+ * changed. Runs after the last source of settings is read, and before this start creates or writes anything. Every path
-+ * that the start writes to is judged; one that cannot be judged is an error, also as an exception. Returns the reason for a
-+ * refusal, or the directories that need the marker.
++ * The rule with -waystoneexperimental: everything this node creates, truncates, renames, or removes is in its own network
++ * directory, which is new or has the marker of this version, and in which nothing is a link.
++ *
++ * Core derives each path that it writes either from that directory, with fixed names, or from one of `paths`. The check
++ * of the parent directory of a path covers the temporary file next to it.
 + */
-+std::optional<std::string> CheckWaystoneDirectories(const ArgsManager& args, const fs::path& net_path, std::vector<fs::path>& unmarked)
++std::optional<std::string> CheckOwnDirectory(const fs::path& net_path, const std::vector<OptionPath>& paths, int rules_version)
 +{
-+    // Not args.GetChainType(): settings.json can change it, but not the chain that this start has selected.
-+    if (Params().GetChainType() != ChainType::REGTEST) return std::nullopt;
-+    const int rules_version{Params().GetConsensus().waystone_rules_version};
++    if (fs::is_symlink(fs::symlink_status(net_path))) {
++        if (auto error{CheckChain(net_path, rules_version)}) return error;
++        return strprintf("%s is a link. Nothing was changed. Use -datadir instead.", Quoted(net_path));
++    }
++    const fs::path own{fs::weakly_canonical(net_path)};
++    if (auto error{CheckChain(own, rules_version)}) return error;
++    if (auto error{CheckAbove(net_path, rules_version, own)}) return error;
 +
-+    // As ArgsManager::GetBlocksDirPath, which would create the directory.
-+    fs::path blocks_path{net_path / "blocks"};
-+    if (args.IsArgSet("-blocksdir")) {
-+        const fs::path root{fs::absolute(args.GetPathArg("-blocksdir"))};
-+        if (!fs::is_directory(root)) return strprintf("Specified blocks directory \"%s\" does not exist.", args.GetArg("-blocksdir", ""));
-+        blocks_path = root / fs::PathFromString(BaseParams().DataDir()) / "blocks";
-+    }
-+    const fs::path blocks_net_path{blocks_path.parent_path()};
-+    for (const fs::path& dir : {net_path, blocks_net_path}) {
-+        if (auto error{CheckWaystoneDirectory(dir, rules_version, /*own=*/true)}) return error;
-+    }
-+
-+    // Files that options can move out of the data directory. The path of the settings file can come from that file.
-+    std::vector<fs::path> written{net_path, blocks_path};
-+    if (fs::path settings; args.GetSettingsPath(&settings)) written.push_back(settings);
-+    for (const char* option : {"-debuglogfile", "-pid", "-rpccookiefile", "-walletdir"}) {
-+        const fs::path path{args.GetPathArg(option)};
-+        if (!path.empty()) written.push_back(AbsPathForConfigVal(args, path));
-+    }
-+    for (const fs::path& path : written) {
-+        if (auto error{CheckWaystonePath(path, rules_version)}) return error;
-+    }
-+
-+    // Links in the directories of this node.
-+    for (const fs::path& dir : {net_path, net_path / "blocks", blocks_net_path, blocks_path}) {
-+        if (!fs::is_directory(dir)) continue;
-+        for (const auto& entry : fs::directory_iterator(dir)) {
-+            if (!entry.is_symlink()) continue;
-+            if (auto error{CheckWaystonePath(entry.path(), rules_version)}) return error;
-+            if (rules_version != 0 && entry.is_directory()) {
-+                return strprintf("%s is a link to a directory, whose chain cannot be checked. Nothing was changed. Use -datadir and -blocksdir instead.",
-+                                 fs::quoted(fs::PathToString(entry.path())));
-+            }
++    for (const auto& [option, path] : paths) {
++        for (const fs::path& resolved : {fs::path{fs::weakly_canonical(path)}, fs::path{fs::weakly_canonical(path.parent_path())}}) {
++            if (std::mismatch(own.begin(), own.end(), resolved.begin(), resolved.end()).first == own.end()) continue;
++            return strprintf("%s=%s is outside the data directory %s. With -waystoneexperimental the node writes nowhere else. Nothing was changed.",
++                             option, Quoted(path), Quoted(own));
 +        }
 +    }
 +
-+    if (rules_version != 0) unmarked = {net_path, blocks_net_path};
++    if (!fs::exists(own)) return std::nullopt;
++    for (const auto& entry : fs::recursive_directory_iterator(own)) {
++        const auto type{entry.symlink_status().type()};
++        if (type == fs::file_type::directory) continue;
++        if (type != fs::file_type::regular) return strprintf("%s is a link or a special file. Nothing was changed.", Quoted(entry.path()));
++        if (entry.hard_link_count() != 1) return strprintf("%s has another name elsewhere (a hard link). Nothing was changed.", Quoted(entry.path()));
++    }
++    if (fs::exists(own / WAYSTONE_MARKER)) return std::nullopt;
++    // Without the marker the directory is new. Only the settings, or the first step of a start that ended early, may be there.
++    for (const auto& entry : fs::directory_iterator(own)) {
++        const std::string name{fs::PathToString(entry.path().filename())};
++        if ((name == BITCOIN_SETTINGS_FILENAME && entry.is_regular_file()) || (name == "wallets" && fs::is_empty(entry.path()))) continue;
++        return strprintf("%s does not belong into a new data directory. Nothing was changed. Start -waystoneexperimental with a new, empty -datadir.",
++                         Quoted(entry.path()));
++    }
 +    return std::nullopt;
 +}
 +
-+/** Marks the directories of this node before there is any chain data in them. */
-+std::optional<std::string> MarkWaystoneDirectories(const std::vector<fs::path>& dirs)
++/** Without -waystoneexperimental: no path of this node is in a directory of a chain with the rules, or is a link into one. */
++std::optional<std::string> CheckOrdinaryDirectories(const fs::path& net_path, const fs::path& blocks_path, const std::vector<OptionPath>& paths)
 +{
-+    for (const fs::path& dir : dirs) {
-+        const fs::path marker{dir / WAYSTONE_MARKER};
-+        if (fs::exists(marker)) continue;
-+        fs::create_directories(dir);
-+        std::ofstream file{marker.std_path()};
-+        file << waystone::RULES_VERSION << std::endl;
-+        if (!file) return strprintf("Cannot write %s.", fs::quoted(fs::PathToString(marker)));
++    if (auto error{CheckAbove(net_path, 0)}) return error;
++    for (const auto& [_, path] : paths) {
++        if (auto error{CheckAbove(path, 0)}) return error;
++        if (auto error{CheckAbove(path + ".tmp", 0)}) return error;
++    }
++    for (const fs::path& dir : {net_path, blocks_path}) {
++        if (!fs::is_directory(dir)) continue;
++        for (const auto& entry : fs::recursive_directory_iterator(dir)) {
++            if (!entry.is_symlink()) continue;
++            if (auto error{CheckAbove(entry.path(), 0)}) return error;
++        }
 +    }
 +    return std::nullopt;
++}
++
++/**
++ * EXPERIMENTAL Waystone rules: keeps the data of their chain and of every other chain apart. Runs after the last source of
++ * settings is read, and before this start creates or writes anything. What cannot be judged is an error, also as an
++ * exception. Returns the reason for a refusal.
++ */
++std::optional<std::string> CheckWaystoneDirectories(const ArgsManager& args, const fs::path& net_path)
++{
++    // Not args.GetChainType(): settings.json can change it, but not the chain that this start has selected.
++    if (Params().GetChainType() != ChainType::REGTEST) return std::nullopt;
++
++    std::vector<OptionPath> paths;
++    fs::path blocks_path{net_path / "blocks"};
++    if (args.IsArgSet("-blocksdir")) {
++        // As ArgsManager::GetBlocksDirPath, which would create the directory.
++        const fs::path root{fs::absolute(args.GetPathArg("-blocksdir"))};
++        if (!fs::is_directory(root)) return strprintf("Specified blocks directory \"%s\" does not exist.", args.GetArg("-blocksdir", ""));
++        blocks_path = root / fs::PathFromString(BaseParams().DataDir()) / "blocks";
++        paths.push_back({"-blocksdir", blocks_path});
++    }
++    // The path of the settings file can come from that file.
++    if (fs::path settings; args.GetSettingsPath(&settings)) paths.push_back({"-settings", settings});
++    for (const char* option : {"-debuglogfile", "-pid", "-rpccookiefile", "-walletdir"}) {
++        const fs::path path{args.GetPathArg(option)};
++        if (!path.empty()) paths.push_back({option, AbsPathForConfigVal(args, path)});
++    }
++
++    const int rules_version{Params().GetConsensus().waystone_rules_version};
++    return rules_version != 0 ? CheckOwnDirectory(net_path, paths, rules_version) : CheckOrdinaryDirectories(net_path, blocks_path, paths);
 +}
 +} // namespace
 +
  std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn settings_abort_fn)
  {
      try {
-@@ -42,25 +169,8 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
+@@ -42,25 +212,8 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
          // Check for chain settings (Params() calls are only valid after this clause)
          SelectParams(args.GetChainType());
  
@@ -226,7 +282,7 @@ index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d454472
  
          // Show an error or warn/log if there is a bitcoin.conf file in the
          // datadir that is being ignored.
-@@ -95,7 +205,7 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
+@@ -95,7 +248,7 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
              }
          }
  
@@ -235,14 +291,13 @@ index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d454472
          if (args.GetSettingsPath()) {
              std::vector<std::string> details;
              if (!args.ReadSettingsFile(&details)) {
-@@ -108,6 +218,33 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
+@@ -108,6 +261,38 @@ std::optional<ConfigError> InitConfig(ArgsManager& args, SettingsAbortFn setting
                      details.clear(); // User chose to ignore the error and proceed.
                  }
              }
 +        }
 +
-+        std::vector<fs::path> unmarked;
-+        if (const auto error{CheckWaystoneDirectories(args, net_path, unmarked)}) return ConfigError{ConfigStatus::FAILED, Untranslated(*error)};
++        if (const auto error{CheckWaystoneDirectories(args, net_path)}) return ConfigError{ConfigStatus::FAILED, Untranslated(*error)};
 +
 +        // Create datadir if it does not exist.
 +        if (!fs::exists(base_path)) {
@@ -261,7 +316,13 @@ index 7a1d664c659012fac3eb2b8381248826e084a08e..3303e9dbd28d3c59c452027a8d454472
 +        if (!fs::exists(net_path)) {
 +            fs::create_directories(net_path / "wallets");
 +        }
-+        if (const auto error{MarkWaystoneDirectories(unmarked)}) return ConfigError{ConfigStatus::FAILED, Untranslated(*error)};
++        // Mark the directory before there is any chain data in it.
++        const fs::path marker{net_path / WAYSTONE_MARKER};
++        if (Params().GetConsensus().waystone_rules_version != 0 && !fs::exists(marker)) {
++            std::ofstream file{marker.std_path()};
++            file << waystone::RULES_VERSION << std::endl;
++            if (!file) return ConfigError{ConfigStatus::FAILED, Untranslated(strprintf("Cannot write %s.", Quoted(marker)))};
++        }
 +
 +        // Create settings.json if -nosettings was not specified.
 +        if (args.GetSettingsPath()) {
