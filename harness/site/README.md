@@ -65,7 +65,8 @@ and electrs are cached in `WAYSTONE_CORE_DIR`. The live harness can call `run-si
 The live harness ([DFX integration](https://github.com/DFXswiss/packages/tree/1d96ad8fe187feb987eed6d58d37cd2336be124e/packages/waystone/harness/live)) runs the real site and explorer together with the app UI
 and the live wallet on the same chain: its `up` calls `run-site.sh up` (directly or through `../explorer/run-explorer.sh
 up`), its `down` calls `run-site.sh down`. `up` is idempotent: when `status.json` already answers it only prints the
-status.
+status, after it has checked that the state directories are its own and that their node runs this network (chain
+`regtest`, rules version 3, the genesis block). It fails for any other site on the port and changes nothing.
 
 | What                         | Value                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
