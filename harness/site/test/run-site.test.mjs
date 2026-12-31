@@ -1,9 +1,12 @@
-// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, and shellcheck. The commands
-// that build and start services run only in run-site.sh itself (see README.md).
+// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, the guard of the state
+// directories with stubs in place of every program that could change the machine, and shellcheck. The commands that
+// build and start services run only in run-site.sh itself (see README.md).
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -380,6 +383,76 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
     env: { PATH: process.env.PATH, WAYSTONE_HARNESS: '1' },
   });
   assert.equal(usage.status, 2);
+});
+
+test('up, reset and down touch only state directories that up created itself', () => {
+  const root = mkdtempSync(join(tmpdir(), 'waystone-run-site-'));
+  const stubs = join(root, 'stubs');
+  const calls = join(root, 'calls');
+  mkdirSync(stubs);
+  // Every program that could reach the machine only records its call and fails; `rm` deletes below `root` alone.
+  const stub = (name, body) => writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const recorded =
+    'apt-get bash curl fallocate git install ip6tables iptables mkswap nginx node pgrep pkill runuser rustup ' +
+    'swapoff systemctl useradd';
+  for (const name of recorded.split(' ')) stub(name, `echo "${name} $*" >>"${calls}"\nexit 1`);
+  stub('swapon', 'echo present'); // so `up` makes no swap file
+  stub('sleep', 'exit 0');
+  stub('rm', `case "$*" in "-rf ${root}/"*) exec /bin/rm "$@" ;; esac`);
+  const state = join(root, 'explorer');
+  const site = join(root, 'site');
+  const run = (command) => {
+    writeFileSync(calls, '');
+    const result = spawnSync('/bin/bash', [file('../run-site.sh'), command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${stubs}:${process.env.PATH}`,
+        HOME: root,
+        WAYSTONE_HARNESS: '1',
+        WAYSTONE_EXPLORER_DIR: state,
+        WAYSTONE_SITE_DIR: site,
+      },
+    });
+    return { ...result, calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) };
+  };
+  const marker = '.created-by-run-site';
+
+  // no state: nothing is stopped
+  const none = run('down');
+  assert.equal(none.status, 0, none.stderr);
+  assert.match(none.stdout, /nothing to stop or delete/);
+  assert.deepEqual(none.calls, []);
+
+  // a directory of someone else, either of the two: refused before anything is stopped, changed or deleted
+  for (const foreign of [state, site]) {
+    mkdirSync(join(foreign, 'node'), { recursive: true });
+    writeFileSync(join(foreign, 'node', 'blk00000.dat'), 'chain');
+    for (const command of ['down', 'reset', 'up']) {
+      const refused = run(command);
+      assert.equal(refused.status, 1, command);
+      assert.ok(refused.stderr.includes(`${foreign} was not created by this script`), refused.stderr);
+      // `up` first asks whether the site already runs
+      assert.ok(
+        refused.calls.every((call) => command === 'up' && call.startsWith('curl ')),
+        refused.calls.join('\n'),
+      );
+      assert.equal(readFileSync(join(foreign, 'node', 'blk00000.dat'), 'utf8'), 'chain');
+      assert.equal(existsSync(join(foreign, marker)), false);
+      assert.equal(existsSync(foreign === state ? site : state), false);
+    }
+    rmSync(foreign, { recursive: true });
+  }
+
+  // `up` marks what it creates (the build is a stub that fails), and `down` deletes it
+  const up = run('up');
+  assert.equal(up.status, 1);
+  assert.ok(up.calls.at(-1).includes('regtest-node/run.sh build'), up.calls.join('\n'));
+  for (const dir of [state, site]) assert.deepEqual(readdirSync(dir), [marker]);
+  const down = run('down');
+  assert.equal(down.status, 0, down.stderr);
+  assert.ok(down.calls.some((call) => call.startsWith('pkill ')));
+  for (const dir of [state, site]) assert.equal(existsSync(dir), false);
+  rmSync(root, { recursive: true });
 });
 
 test('shellcheck (when installed)', (t) => {

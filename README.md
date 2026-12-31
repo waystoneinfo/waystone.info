@@ -2,8 +2,7 @@
 
 [Explore the Waystone test network](https://waystone.info/). Test coins have no monetary value.
 
-The network is publicly deployed at <https://waystone.info/>. It runs the DFX test network v3, a regtest chain with its own genesis block whose nodes enforce the published BIP drafts for Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS. [harness/sources.json](harness/sources.json) pins the exact version of each draft. The drafts are not active on Bitcoin and may still change. The [rollout runbook](docs/rollout-bip-drafts.md) describes how a deployment moves to this network from the earlier one.
-
+The network is publicly deployed at <https://waystone.info/>. This branch describes its third generation, the DFX test network v3, which the site serves once the [rollout](docs/rollout-bip-drafts.md) is done on its host; the site's own [network page](https://waystone.info/network/) names the generation that runs now. Version 3 is a regtest chain with its own genesis block whose nodes enforce the published BIP drafts for Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS. [harness/sources.json](harness/sources.json) pins the exact version of each draft. The drafts are not active on Bitcoin and may still change.
 This repository contains the public website, the explorer changes, the patch of the node and a harness that runs the whole network on one machine. The explorer builds from [mempool v3.3.2](https://github.com/mempool/mempool/tree/9b75f724f8002fdb78d6e6e5ba004cc75b06bf51) with the [Waystone patch and assets](harness/explorer). All search requests go to the same site's public APIs. The wallet is a separate client.
 
 ## Development

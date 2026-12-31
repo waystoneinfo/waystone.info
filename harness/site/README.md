@@ -1,6 +1,7 @@
 # waystone.info: the site of the DFX test network v3 (EXPERIMENTAL)
 
-<https://waystone.info/> is the public site of the **DFX test network v3**, a regtest chain of Bitcoin Core 31.3 whose
+<https://waystone.info/> is the public site; once the rollout below is done on its host it serves the network this
+directory describes, the **DFX test network v3**, a regtest chain of Bitcoin Core 31.3 whose
 nodes enforce the published BIP drafts for Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS
 ([`../regtest-node`](../regtest-node/README.md), commits in [`../sources.json`](../sources.json)). The drafts are not
 active on Bitcoin, the rules are not Bitcoin consensus and the coins have no value. The site has an explorer with an
@@ -31,6 +32,9 @@ signed. Test coins exist only
 ## Run
 
 On a disposable machine with root (a work VM), never on a host whose chain must be kept: `reset` and `down` delete it.
+`up` creates the two state directories itself and puts the file `.created-by-run-site` into each. `up`, `reset` and
+`down` refuse an existing directory without that file before they stop, change or delete anything; remove the state of an
+older version of this script by hand. When neither directory exists, `down` does nothing.
 
 ```bash
 npm ci
@@ -184,7 +188,7 @@ asks for the state; it never mines. `run-site.sh` and the live harness never con
 | State       | `GET /v1/submit/<txid>` → `200 {txid, wtxid, status: queued\|mined\|rejected, blockhash, height, reason, submittedAt, updatedAt}`, `404` unknown, `400` not 64 hex                                                                                                                                                             |
 | Refusals    | `401` (`WWW-Authenticate: Bearer`), `400` `invalid-json` / `invalid-hex` / `not-a-transaction` (`decoderawtransaction` fails, exactly 64 hex characters, which `generateblock` would take as a txid, or no input), `413` body above 100 kB, `429` `queue-full` (`Retry-After` one interval) or `rate-limited`, `503` `node-unavailable` (node down, or with a `reason`: a node of another network). Witnesses are not judged here: the outputs a transaction spends are not in it; the node judges them when it mines |
 | Bounds      | `WAYSTONE_SUBMIT_QUEUE_MAX` (100 waiting, at most 1000: `queue.json` is rewritten whole on every change), `WAYSTONE_SUBMIT_RATE_PER_S` / `WAYSTONE_SUBMIT_BURST` (1/s, burst 10, POST, per token; GET 10/s, burst 50), `WAYSTONE_SUBMIT_BLOCK_MAX_TXS` (25 per block, 400 kB)                                                  |
-| Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept. The file names its genesis block: the producer refuses the queue of another chain and needs a new, empty `PRODUCER_DIR` then                                                                                                                                                                                             |
+| Persistence | `${PRODUCER_DIR}/queue.json`, written atomically after every change; a restart keeps it; the newest 1000 finished records are kept. The directory belongs to one chain, also without the submission queue: the first start writes the genesis hash into `${PRODUCER_DIR}/genesis`, and the producer refuses a directory of another chain, or one with a queue or funding record but without that file; it needs a new `PRODUCER_DIR` with nothing but its `rpc.json` then                                                                                                                                                                                             |
 
 Each tick mines exactly one block: `generateblock(<burn address>, [queued raw txs, oldest first])` while transactions
 wait, else the burn block. When the node refuses that block, the tick mines the burn block instead (the cadence holds)
@@ -201,7 +205,7 @@ counters only (`queue`, `fundingPending`) to the burn address.
 
 **Operator funding** (no faucet: root on the machine, one request at a time): `PRODUCER_DIR=<producer dir> node
 bin/site.mjs fund <bcrt1… address>` writes `fund-request.json` (owned by the producer's user); a second request is
-refused while it is pending. It exits with 1 and requests nothing when the coinbase of the next block would pay 0 sats:
+refused while it is pending, and so is one for a directory no producer of this network has started with. It exits with 1 and requests nothing when the coinbase of the next block would pay 0 sats:
 it lets the node assemble that block without submitting it (`generateblock` with `submit` false) and reads its coinbase.
 The producer asks the same before it mines the funding block. The next tick mines `generatetoaddress(1, <address>)` instead of any other block: exactly
 one coinbase. The result is in `${PRODUCER_DIR}/fund-last.json` (`blockhash`, `height`, `matureAtHeight`). The coinbase
@@ -257,7 +261,8 @@ Evidence: `smoke.json`, `dns.pcap`, `peer.json`, `listeners.txt`, `firewall.txt`
 of `lib/` and `bin/`, and static checks of `run-site.sh`, `nginx.conf.in` and `run-explorer.sh` (ports, pins and node
 flags against `lib/network.mjs`; no RPC, DFX or faucet upstream in nginx; every funding path of `lib/network.mjs`
 resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; the explorer's customization,
-patch and assets; shellcheck).
+patch and assets; shellcheck). One test runs `up`, `reset` and `down` with stubs in place of every program that could
+change the machine: they touch only state directories that `up` created.
 
 ## Build resources
 

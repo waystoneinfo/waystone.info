@@ -2,7 +2,8 @@
 # agent-resources: cpus=2
 #
 # EXPERIMENTAL: a disposable copy of waystone.info, the site of the DFX test network v3, on one machine. It listens on
-# loopback only and is not the way to change the public deployment (`down` and `reset` DELETE the chain and all state):
+# loopback only and is not the way to change the public deployment (`down` and `reset` DELETE the chain and all state,
+# but only in directories that `up` created and marked):
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
 # configuration plus a minimal patch, backend in esplora mode), the block producer, the status service, the static
 # pages (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
@@ -103,6 +104,29 @@ die() {
   echo "run-site.sh: $*" >&2
   exit 1
 }
+
+# `down` and `reset` delete the two state directories, whose default paths a public deployment may use as well. `up`
+# therefore creates them itself and marks them; a directory without the marker is never used, stopped or deleted.
+MARKER=.created-by-run-site
+require_own_state() {
+  local dir
+  for dir in "${STATE}" "${SITE_STATE}"; do
+    if [[ -e "${dir}" && ! -f "${dir}/${MARKER}" ]]; then
+      die "${dir} was not created by this script (no ${MARKER} in it); nothing was stopped, changed or deleted"
+    fi
+  done
+}
+create_state() {
+  local dir
+  require_own_state
+  for dir in "${STATE}" "${SITE_STATE}"; do
+    [[ ! -e "${dir}" ]] || continue
+    mkdir -p "$(dirname "${dir}")"
+    mkdir -m 0755 "${dir}"
+    : >"${dir}/${MARKER}"
+  done
+}
+
 as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
 site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
@@ -517,6 +541,7 @@ up() {
     status
     return 0
   fi
+  create_state
   build
   firewall on
   node_config
@@ -753,6 +778,12 @@ stop_pidfile() {
 
 down() {
   local name user
+  require_own_state
+  if [[ ! -e "${STATE}" && ! -e "${SITE_STATE}" ]]; then
+    # The users and programs below may belong to a deployment with other directories: leave them alone.
+    log "neither ${STATE} nor ${SITE_STATE} exists: nothing to stop or delete"
+    return 0
+  fi
   for name in producer status; do stop_pidfile "${RUN}/${name}.pid"; done
   if [[ -f "${STATE}/web/nginx.pid" ]]; then
     runuser -u "${WEB_USER}" -- nginx -e "${STATE}/web/nginx-error.log" -c "${STATE}/web/nginx.conf" \

@@ -23,6 +23,8 @@ export const QUEUE_FILE = 'queue.json';
 const QUEUE_FORMAT = 2;
 export const FUND_REQUEST_FILE = 'fund-request.json';
 export const FUND_LAST_FILE = 'fund-last.json';
+/** Names the genesis block of the chain a producer directory belongs to. */
+export const GENESIS_FILE = 'genesis';
 /** Finished (mined or rejected) records kept for GET /v1/submit/<txid>; older ones are dropped, oldest first. */
 export const FINISHED_KEEP = 1000;
 /** Coinbase maturity of regtest: a coinbase output is spendable once its block has 100 confirmations. */
@@ -39,6 +41,35 @@ export function writeAtomic(file, text) {
     closeSync(fd);
   }
   renameSync(temporary, file);
+}
+
+const anotherChain = (dir) =>
+  new Error(`${dir}: the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR`);
+
+/** The genesis block the producer directory `dir` is bound to, null when it is not bound. */
+function boundGenesis(dir) {
+  const file = join(dir, GENESIS_FILE);
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : null;
+}
+
+/**
+ * Binds the producer directory to this chain: the first start writes the genesis hash into it, every later start
+ * requires it. A directory without the hash that holds a queue or a funding record is the one of an earlier network.
+ * The producer calls it at every start, with and without the submission queue.
+ */
+export function bindProducerDir(dir) {
+  const genesis = boundGenesis(dir);
+  if (genesis === GENESIS_HASH) return;
+  const used = [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE].some((name) => existsSync(join(dir, name)));
+  if (genesis !== null || used) throw anotherChain(dir);
+  writeAtomic(join(dir, GENESIS_FILE), `${GENESIS_HASH}\n`);
+}
+
+/** Requires a directory that a producer of this chain has bound; writes nothing (the caller may be root). */
+export function requireProducerDir(dir) {
+  const genesis = boundGenesis(dir);
+  if (genesis === null) throw new Error(`${dir}: no producer of this network has started with it; start it first`);
+  if (genesis !== GENESIS_HASH) throw anotherChain(dir);
 }
 
 /** The answer of the API for a record: everything but the raw transaction and the internal isolation mark. */

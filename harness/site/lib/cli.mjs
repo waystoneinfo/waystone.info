@@ -8,7 +8,14 @@ import { BURN_ADDRESS, PORTS } from './network.mjs';
 import { brandExplorerIndex, renderSite } from './pages.mjs';
 import { createProducer, createProducerServer } from './producer.mjs';
 import { nextSubsidySats, requireNetworkNode } from './node-check.mjs';
-import { COINBASE_MATURITY, assertChainAddress, createQueue, writeFundRequest } from './queue.mjs';
+import {
+  COINBASE_MATURITY,
+  assertChainAddress,
+  bindProducerDir,
+  createQueue,
+  requireProducerDir,
+  writeFundRequest,
+} from './queue.mjs';
 import { createSubmitServer, newSubmitToken, readSubmitToken } from './submit.mjs';
 import { createRpc, newRpcLogin } from './rpc.mjs';
 import { createStatusServer } from './status.mjs';
@@ -67,6 +74,7 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
     }
     case 'producer': {
       const rpc = nodeRpc(env.PRODUCER_DIR, env);
+      bindProducerDir(env.PRODUCER_DIR);
       // The private submission queue only when its token file is configured (off in run-site.sh and the live harness).
       const tokenFile = env.WAYSTONE_SUBMIT_TOKEN_FILE;
       const token = tokenFile ? readSubmitToken(tokenFile) : null;
@@ -114,10 +122,12 @@ export async function main(args, env, io = console, started = exitOnTerm, deps =
     }
     case 'fund': {
       // The operator's one-shot request: the producer's next tick mines exactly one coinbase to this address. Refused
-      // when that coinbase would pay nothing (the subsidy is used up) or the node is not one of this network.
+      // when that coinbase would pay nothing (the subsidy is used up) or when the directory or the node is not one of
+      // this network.
       let sats;
       try {
         assertChainAddress(rest[0]);
+        requireProducerDir(env.PRODUCER_DIR);
         const rpc = nodeRpc(env.PRODUCER_DIR, env);
         const { blocks } = await requireNetworkNode(rpc);
         sats = await nextSubsidySats(rpc, rest[0]);

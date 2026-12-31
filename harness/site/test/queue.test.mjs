@@ -7,7 +7,9 @@ import {
   FINISHED_KEEP,
   FUND_LAST_FILE,
   FUND_REQUEST_FILE,
+  GENESIS_FILE,
   QUEUE_FILE,
+  bindProducerDir,
   createQueue,
   finishFundRequest,
   isChainAddress,
@@ -15,6 +17,7 @@ import {
   publicRecord,
   scriptHexOf,
   readFundRequest,
+  requireProducerDir,
   writeAtomic,
   writeFundRequest,
 } from '../lib/queue.mjs';
@@ -127,6 +130,33 @@ test('queue: finished records are bounded (oldest dropped); an unknown file form
   // the queue of the earlier network (format 1) or of any other chain
   refused({ version: 1, entries: [] }, /the queue of another chain; start the producer with a new, empty PRODUCER_DIR/);
   refused({ version: 2, genesis: '0'.repeat(64), entries: [] }, /the queue of another chain/);
+});
+
+test('producer directory: bound to the genesis block at the first start, any other directory with state is refused', () => {
+  const dir = tmp();
+  const marker = join(dir, GENESIS_FILE);
+  writeFileSync(join(dir, 'rpc.json'), '{}'); // the login is there before the first start
+  assert.throws(() => requireProducerDir(dir), /no producer of this network has started with it; start it first/);
+  assert.equal(existsSync(marker), false);
+  bindProducerDir(dir);
+  assert.equal(readFileSync(marker, 'utf8'), `${GENESIS_HASH}\n`);
+  requireProducerDir(dir);
+  // later starts, with state of this chain
+  for (const name of [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE]) writeFileSync(join(dir, name), '{}');
+  bindProducerDir(dir);
+  // another chain
+  const refusal = /the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR/;
+  writeFileSync(marker, `${'0'.repeat(64)}\n`);
+  assert.throws(() => bindProducerDir(dir), refusal);
+  assert.throws(() => requireProducerDir(dir), refusal);
+  assert.equal(readFileSync(marker, 'utf8'), `${'0'.repeat(64)}\n`);
+  // state of the earlier network, which wrote no marker
+  for (const name of [QUEUE_FILE, FUND_REQUEST_FILE, FUND_LAST_FILE]) {
+    const old = tmp();
+    writeFileSync(join(old, name), '{}');
+    assert.throws(() => bindProducerDir(old), refusal, name);
+    assert.equal(existsSync(join(old, GENESIS_FILE)), false);
+  }
 });
 
 test('queue: attempts and lost answers', () => {

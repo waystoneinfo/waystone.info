@@ -10,6 +10,7 @@ import { intEnv, main } from '../lib/cli.mjs';
 import { BRANDED } from '../lib/pages.mjs';
 import { listenLoopback } from '../lib/http.mjs';
 import { BURN_ADDRESS, GENESIS_HASH } from '../lib/network.mjs';
+import { bindProducerDir } from '../lib/queue.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/site.mjs', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'waystone-site-'));
@@ -143,6 +144,15 @@ test('producer and status services against a node RPC on loopback, each with its
   for (const h of handles) h.server.close();
   node.server.close();
   assert.ok(io.lines.some((line) => /^producer on 127\.0\.0\.1:\d+$/.test(line)));
+  // the first start bound the directory to the chain; without a token file, too, one of another chain is refused
+  const marker = join(dir, 'producer', 'genesis');
+  assert.equal(readFileSync(marker, 'utf8'), `${GENESIS_HASH}\n`);
+  writeFileSync(marker, `${'0'.repeat(64)}\n`);
+  await assert.rejects(
+    main(['producer'], { ...base, PRODUCER_DIR: join(dir, 'producer'), PRODUCER_PORT: '0' }, io, started),
+    /the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR/,
+  );
+  assert.equal(handles.length, 2);
 });
 
 test('submit-token (0600, never printed), fund (one pending request), producer with the submission queue', async () => {
@@ -163,6 +173,10 @@ test('submit-token (0600, never printed), fund (one pending request), producer w
   const fund = (address, env = fundEnv) => main(['fund', address], env, io);
   assert.equal(await fund('nope'), 1);
   assert.match(io.lines.at(-1), /^E fund: not a bcrt1… address: nope$/);
+  // before the first start of the producer
+  assert.equal(await fund(BURN_ADDRESS), 1);
+  assert.match(io.lines.at(-1), /^E fund: .*: no producer of this network has started with it; start it first$/);
+  bindProducerDir(producerDir);
   // a coinbase that pays nothing, a node of another network, no node: refused, no request is left behind
   node.state.subsidy = 0;
   assert.equal(await fund(BURN_ADDRESS), 1);
