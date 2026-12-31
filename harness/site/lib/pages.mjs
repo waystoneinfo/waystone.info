@@ -303,17 +303,19 @@ follow in this order.`,
     [
       'Unknown key types',
       `With any other first byte a signature check succeeds for every signature that is not empty, and costs nothing. An
-empty public key fails the script. A defined key type with a key of the wrong length fails the script too.`,
+empty public key fails the script. So does a defined key type with a key of the wrong length, unless the signature is
+empty.`,
       [[wayscript, 'key-types', 'Wayscript, Key Types']],
     ],
     [
       'Signatures',
       `The component signatures in the order of the keys, then one byte for the hash type, which is always there:
 ${['0x01', '0x02', '0x03', '0x81', '0x82', '0x83'].map(code).join(', ')}. The first scheme signs the signature message; each
-later one signs a hash of the message before it and of the signature before it (tag ${code('TapCombine')}). An empty
-signature is a failed check; one that is not empty and not valid fails the script.`,
+later one signs a hash of the message before it and of the signature before it (tag ${code('TapCombine')}). SHRINCS gets
+the context ${code('bitcoin0')}. An empty signature is a failed check; one that is not empty and not valid fails the
+script.`,
       [
-        [wayscript, 'signature-message', 'Wayscript, Signature Message'],
+        [wayscript, 'script-execution', 'Wayscript, Script Execution'],
         [secp521r1, 'verification', 'secp521r1 Schnorr, Verification'],
         [DRAFTS.shrincs, 'shrincs_verify', 'SHRINCS, shrincs_verify'],
       ],
@@ -321,8 +323,8 @@ signature is a failed check; one that is not empty and not valid fails the scrip
     [
       'Signature message',
       `Hashed with the tag ${code('TapSighash')} as in BIP 341 and 342, but with epoch ${code('0x01')} and with other
-data: it also covers the annexes of all inputs (not with ${code('ANYONECANPAY')}), the leaf with its path in the tree, and
-the whole public key with its first byte. SHRINCS gets the context ${code('bitcoin0')}.`,
+data: it covers the annexes of all P2MR inputs (with ${code('ANYONECANPAY')} only that of the input itself), the leaf with
+its path in the tree, and the whole public key with its first byte.`,
       [[wayscript, 'signature-message', 'Wayscript, Signature Message']],
     ],
     [
