@@ -385,7 +385,7 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
   assert.equal(usage.status, 2);
 });
 
-test('up, reset and down touch only state directories that up created itself', () => {
+test('up, smoke, reset and down touch only state directories that up created itself', () => {
   const root = mkdtempSync(join(tmpdir(), 'waystone-run-site-'));
   const stubs = join(root, 'stubs');
   const calls = join(root, 'calls');
@@ -422,12 +422,16 @@ test('up, reset and down touch only state directories that up created itself', (
   assert.equal(none.status, 0, none.stderr);
   assert.match(none.stdout, /nothing to stop or delete/);
   assert.deepEqual(none.calls, []);
+  const elsewhere = run('smoke'); // a site on the port with other directories is not tested
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /do not exist; start the site with up/);
+  assert.deepEqual(elsewhere.calls, []);
 
   // a directory of someone else, either of the two: refused before anything is stopped, changed or deleted
   for (const foreign of [state, site]) {
     mkdirSync(join(foreign, 'node'), { recursive: true });
     writeFileSync(join(foreign, 'node', 'blk00000.dat'), 'chain');
-    for (const command of ['down', 'reset', 'up']) {
+    for (const command of ['down', 'reset', 'smoke', 'up']) {
       const refused = run(command);
       assert.equal(refused.status, 1, command);
       assert.ok(refused.stderr.includes(`${foreign} was not created by this script`), refused.stderr);

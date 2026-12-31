@@ -32,9 +32,10 @@ signed. Test coins exist only
 ## Run
 
 On a disposable machine with root (a work VM), never on a host whose chain must be kept: `reset` and `down` delete it.
-`up` creates the two state directories itself and puts the file `.created-by-run-site` into each. `up`, `reset` and
-`down` refuse an existing directory without that file before they stop, change or delete anything; remove the state of an
-older version of this script by hand. When neither directory exists, `down` does nothing.
+`up` creates the two state directories itself and puts the file `.created-by-run-site` into each. `up`,
+`smoke`, `reset` and `down` refuse an existing directory without that file before they stop, change or delete anything;
+remove the state of an older version of this script by hand. `status` and `logs` only read and do not ask for it. When
+neither directory exists, `down` does nothing and `smoke` refuses.
 
 ```bash
 npm ci
@@ -261,7 +262,7 @@ Evidence: `smoke.json`, `dns.pcap`, `peer.json`, `listeners.txt`, `firewall.txt`
 of `lib/` and `bin/`, and static checks of `run-site.sh`, `nginx.conf.in` and `run-explorer.sh` (ports, pins and node
 flags against `lib/network.mjs`; no RPC, DFX or faucet upstream in nginx; every funding path of `lib/network.mjs`
 resolved to a 404 location; method limits; users, firewall rules and RPC whitelists; the explorer's customization,
-patch and assets; shellcheck). One test runs `up`, `reset` and `down` with stubs in place of every program that could
+patch and assets; shellcheck). One test runs `up`, `smoke`, `reset` and `down` with stubs in place of every program that could
 change the machine: they touch only state directories that `up` created.
 
 ## Build resources

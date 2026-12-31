@@ -106,7 +106,9 @@ die() {
 }
 
 # `down` and `reset` delete the two state directories, whose default paths a public deployment may use as well. `up`
-# therefore creates them itself and marks them; a directory without the marker is never used, stopped or deleted.
+# therefore creates them itself and marks them. `up`, `smoke` (it mines and replaces ${STATE}/peer), `reset` and `down`
+# refuse a directory without the marker before they change anything. `status` and `logs` do not ask for it: they only
+# read, and so does `up` while a site already answers on the port.
 MARKER=.created-by-run-site
 require_own_state() {
   local dir
@@ -696,6 +698,9 @@ walletsync_check() {
 }
 
 smoke() {
+  require_own_state
+  # The site that answers on the port may belong to a deployment with other directories.
+  [[ -e "${STATE}" && -e "${SITE_STATE}" ]] || die "${STATE} and ${SITE_STATE} do not exist; start the site with up"
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
   # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.
