@@ -267,7 +267,7 @@ data_directories() {
   printf '[regtest]\ntestactivationheight=csv@1000\n' > "${NEW}/bitcoin.conf"
   refused "${NEW}" 1 "cannot be combined with -waystoneexperimental"
   start_node "${NEW}" regtest 0
-  "${CLI[@]}" getdeploymentinfo | grep -q '"height": 1000,' || fail "an ordinary regtest node ignores -testactivationheight"
+  [[ "$("${CLI[@]}" getdeploymentinfo)" == *'"height": 1000'* ]] || fail "an ordinary regtest node ignores -testactivationheight"
   stop_node
   mkdir "${WORK}/new"
   echo 2 > "${enforced}/regtest/waystone_rules_version"
