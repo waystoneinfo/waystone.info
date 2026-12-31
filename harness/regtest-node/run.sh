@@ -104,29 +104,110 @@ run_phase() { # PHASE WAYSTONEEXPERIMENTAL [OPTION...]
   stop_node
 }
 
-snapshot() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
+# Every entry with its type, mode, size, time of change and link target, and the hash of every file.
+snapshot() { (cd "$1" && find . -printf '%p %y %m %s %T@ %l\n' | sort && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
+
+REFUSALS=0
+CHAIN_OPTION=-chain=regtest
 
 refused() { # DATADIR WAYSTONEEXPERIMENTAL MESSAGE [OPTION...]
   local dir="$1" flag="$2" message="$3" before output
   shift 3
   before="$(snapshot "${WORK}")"
-  # shellcheck disable=SC2046
-  if output="$(timeout 60 "${BIN}/bitcoind" -chain=regtest -waystoneexperimental="${flag}" $(node_flags "${dir}") "$@" 2>&1)"; then
+  # shellcheck disable=SC2046,SC2086
+  if output="$(timeout 60 "${BIN}/bitcoind" ${CHAIN_OPTION} -waystoneexperimental="${flag}" $(node_flags "${dir}") "$@" 2>&1)"; then
     fail "the node accepted the data directory ${dir}"
   fi
-  [[ "${output}" == *"${message}"* ]] || fail "the refusal says: ${output}"
-  [[ "$(snapshot "${WORK}")" == "${before}" ]] || fail "the refusal of ${dir} changed files"
+  [[ "${output}" == *"${message}"* ]] || fail "the refusal of ${dir} $* says: ${output}"
+  [[ "$(snapshot "${WORK}")" == "${before}" ]] || fail "the refusal of ${dir} $* changed files"
+  REFUSALS=$((REFUSALS + 1))
+}
+
+fresh() { # NAME; sets NEW to a new, empty data directory
+  NEW="${WORK}/$1"
+  mkdir "${NEW}"
 }
 
 # Uses the directories that the two phases left behind.
 data_directories() {
-  local enforced="${WORK}/enforced" vanilla="${WORK}/vanilla" height
-  refused "${vanilla}" 1 "holds a chain without version 3"
-  refused "${vanilla}" 1 "holds a chain without version 3" -reindex
+  local enforced="${WORK}/enforced" vanilla="${WORK}/vanilla" height old flag other message missing="${WORK}/missing" option
+  mkdir "${WORK}/empty"
+  # A directory of regtest for a node with the rules, and one of the rules for a node without them.
+  for flag in 1 0; do
+    if ((flag)); then old="${vanilla}" message="holds a chain without version 3"; else old="${enforced}" message="holds a chain of version '3'"; fi
+    other="${WORK}/refused-${flag}"
+    mkdir "${other}"
+    # The old data directory, also with fresh blocks
+    refused "${old}" "${flag}" "${message}"
+    refused "${old}" "${flag}" "${message}" -reindex
+    refused "${old}" "${flag}" "${message}" -blocksdir="${WORK}/empty"
+    refused "${old}" "${flag}" "${message}" -blocksdir="${WORK}/empty" -reindex
+    refused "${old}" "${flag}" "${message}" -nosettings
+    # A fresh data directory with the old blocks, set in each source of settings
+    fresh "refused-${flag}/command-line"
+    refused "${NEW}" "${flag}" "${message}" -blocksdir="${old}"
+    refused "${NEW}" "${flag}" "${message}" -blocksdir="${old}" -reindex
+    refused "${NEW}" "${flag}" "${message}" -blocksdir="${old}/regtest"
+    fresh "refused-${flag}/config"
+    printf '[regtest]\nblocksdir=%s\n' "${old}" > "${NEW}/bitcoin.conf"
+    refused "${NEW}" "${flag}" "${message}"
+    refused "${NEW}" "${flag}" "${message}" -reindex
+    fresh "refused-${flag}/include"
+    echo 'includeconf=more.conf' > "${NEW}/bitcoin.conf"
+    printf '[regtest]\nblocksdir=%s\n' "${old}" > "${NEW}/more.conf"
+    refused "${NEW}" "${flag}" "${message}"
+    fresh "refused-${flag}/settings"
+    mkdir "${NEW}/regtest"
+    printf '{"blocksdir": "%s"}\n' "${old}" > "${NEW}/regtest/settings.json"
+    refused "${NEW}" "${flag}" "${message}"
+    refused "${NEW}" "${flag}" "${message}" -reindex
+    fresh "refused-${flag}/settings-with-chain" # which comes too late to change the chain
+    mkdir "${NEW}/regtest"
+    echo 'chain=regtest' > "${NEW}/bitcoin.conf"
+    printf '{"chain": "signet", "blocksdir": "%s"}\n' "${old}" > "${NEW}/regtest/settings.json"
+    CHAIN_OPTION='' refused "${NEW}" "${flag}" "${message}"
+    fresh "refused-${flag}/other-settings"
+    printf '{"blocksdir": "%s"}\n' "${old}" > "${NEW}/own.json"
+    refused "${NEW}" "${flag}" "${message}" -settings="${NEW}/own.json"
+    # A blocks directory that does not exist
+    refused "${old}" "${flag}" "does not exist" -blocksdir="${missing}"
+    fresh "refused-${flag}/missing"
+    refused "${NEW}" "${flag}" "does not exist" -blocksdir="${missing}"
+    printf '[regtest]\nblocksdir=%s\n' "${missing}" > "${NEW}/bitcoin.conf"
+    refused "${NEW}" "${flag}" "does not exist"
+    # Single files in the old directory; settings.json can name another file for its own next version
+    fresh "refused-${flag}/files"
+    for option in settings debuglogfile pid rpccookiefile; do
+      refused "${NEW}" "${flag}" "${message}" -"${option}"="${old}/regtest/new-file"
+    done
+    fresh "refused-${flag}/moved-settings"
+    mkdir "${NEW}/regtest"
+    printf '{"settings": "%s"}\n' "${old}/regtest/new-file" > "${NEW}/regtest/settings.json"
+    refused "${NEW}" "${flag}" "${message}"
+    # The old directory as the parent, and links to it
+    refused "${old}/regtest" "${flag}" "${message}"
+    fresh "refused-${flag}/link"
+    ln -s "${old}/regtest" "${NEW}/regtest"
+    refused "${NEW}" "${flag}" "${message}"
+    fresh "refused-${flag}/blocks-link"
+    mkdir "${NEW}/regtest"
+    ln -s "${old}/regtest/blocks" "${NEW}/regtest/blocks"
+    refused "${NEW}" "${flag}" "holds a chain"
+    fresh "refused-${flag}/log-link"
+    mkdir "${NEW}/regtest"
+    ln -s "${old}/regtest/debug.log" "${NEW}/regtest/debug.log"
+    refused "${NEW}" "${flag}" "${message}"
+    fresh "refused-${flag}/dead-link"
+    mkdir "${NEW}/regtest"
+    ln -s "${missing}" "${NEW}/regtest/blocks"
+    refused "${NEW}" "${flag}" "is a link to nothing"
+    # Settings that cannot be read
+    fresh "refused-${flag}/broken"
+    mkdir "${NEW}/regtest"
+    echo '{"blocksdir": ' > "${NEW}/regtest/settings.json"
+    refused "${NEW}" "${flag}" "Settings file could not be read"
+  done
   mkdir "${WORK}/new"
-  refused "${WORK}/new" 1 "holds a chain without version 3" -blocksdir="${vanilla}"
-  refused "${enforced}" 0 "holds a chain of version '3'"
-  refused "${enforced}" 0 "holds a chain of version '3'" -reindex
   echo 2 > "${enforced}/regtest/waystone_rules_version"
   refused "${enforced}" 1 "holds a chain of version '2'"
   echo 3 > "${enforced}/regtest/waystone_rules_version"
@@ -137,7 +218,21 @@ data_directories() {
   start_node "${WORK}/new" signet 1
   "${CLI[@]}" getblockchaininfo | grep -q '"waystone_rules_version": 0,' || fail "the option has an effect on signet"
   stop_node
-  echo "== data directories: another chain and another version refused and left unchanged; own chain resumed; no effect on signet"
+  # Blocks of the own chain in a directory of their own, set in settings.json; the second start resumes the chain.
+  fresh split
+  mkdir "${NEW}/regtest" "${WORK}/split-blocks"
+  printf '{"blocksdir": "%s"}\n' "${WORK}/split-blocks" > "${NEW}/regtest/settings.json"
+  start_node "${NEW}" regtest 1
+  "${CLI[@]}" generateblock 'raw(51)' '[]' >/dev/null
+  stop_node
+  [[ "$(cat "${NEW}/regtest/waystone_rules_version" "${WORK}/split-blocks/regtest/waystone_rules_version")" == $'3\n3' ]] ||
+    fail "a directory of the own chain has no marker"
+  start_node "${NEW}" regtest 1
+  [[ "$("${CLI[@]}" getblockcount)" == 1 ]] || fail "the chain with its own blocks directory is not resumed"
+  stop_node
+  fresh plain-with-rules-blocks
+  refused "${NEW}" 0 "holds a chain of version '3'" -blocksdir="${WORK}/split-blocks"
+  echo "== data directories: ${REFUSALS} starts with a directory of another chain or version, or an unknown one, refused and nothing changed; own chain resumed; no effect on signet"
 }
 
 build

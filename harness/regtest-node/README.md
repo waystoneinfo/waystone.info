@@ -19,10 +19,13 @@ active on any Bitcoin network, and each draft may still change.
   | message start | `d7 c1 d9 b3` |
   | subsidy halving interval | 210000 blocks |
 
-- **Data directory:** the node writes the file `waystone_rules_version` into its network directory. Without that file, or
-  with another version in it, a directory that holds a chain is refused before anything in it is written, also with
-  `-reindex` and for `-blocksdir`; so is a directory of this chain when the option is missing. Start the network with a
-  new, empty data directory.
+- **Data directory:** the node writes the file `waystone_rules_version` into its network directory, and into that of
+  `-blocksdir`. A directory that holds a chain without that file, or with another version in it, is refused, also with
+  `-reindex`; so is a directory of this chain when the option is missing. The check runs after the command line, the
+  configuration files and `settings.json` are read, and before the start creates or writes anything. It covers the data and
+  blocks directories, `-settings`, `-debuglogfile`, `-pid`, `-rpccookiefile`, `-walletdir`, the directories above them, and
+  links. A path that it cannot judge is refused, and with the option so is a link to a directory inside the data or blocks
+  directory. Start the network with a new, empty data directory, not below one of another chain such as mainnet's.
 - **`getblockchaininfo`:**
   - `waystone_rules_version` (number): 3 while the node enforces the rules, otherwise 0;
   - `waystone_drafts` (object): the pinned commits under `waystone`, `wayscript`, `secp521r1_schnorr` and `shrincs`, equal
@@ -65,13 +68,15 @@ python3 harness/regtest-node/reference/make_cases.py --check # the fixtures are 
    `test-vectors.csv` and `point-test-vectors.csv` of the secp521r1 draft, including key generation and signing, and more
    encodings and signatures that `reference/secp521r1_vectors.py` makes with the reference code of the draft. `faults` lets
    every allocation of OpenSSL fail in turn: the check must end the process or return the right result. BIP 363
-   publishes no vectors, so `reference/shrincs_vectors.py` makes them with the reference code of the BIP: valid signatures
-   of every kind and size, each with every field changed, cut or extended.
+   publishes no vectors, so `reference/shrincs_vectors.py` makes them with the reference code of the BIP: a valid signature
+   of each of the 255 stateful sizes and of the stateless size; selected ones, around each change of the leaf index size,
+   at both ends of the trees and stateless, also with every field changed, cut or extended; and random input.
 2. **`scenario.mjs`, rules enforced:** every transaction of [`../fixtures/wayscript-cases.json`](../fixtures/wayscript-cases.json).
    Each invalid one must be refused for its expected reason, by `generateblock` and in a mined block of its own; all valid
    ones are mined.
 3. **`scenario.mjs`, option off:** the same transactions, all valid, because P2MR outputs are open to anyone there.
-4. **Data directories:** another chain and another rules version are refused, and no file changes.
+4. **Data directories:** starts with a directory of another chain or rules version, or an unknown one, set in every source
+   of settings, are refused, and no entry or file changes: names, types, sizes, times and hashes are compared.
 5. **Library**, when `WAYSTONE_LIBRARY` names the built `packages/waystone` of DFXswiss/packages: `@dfx.swiss/waystone`
    gives the expected verdict and rule for every case (`library.mjs`), and the node does for every known-answer vector of
    the library (`scenario.mjs`).
@@ -101,7 +106,7 @@ cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli waystone-draft-ve
 | File | SHA-256 |
 | --- | --- |
 | `bitcoin-31.3.tar.gz` | `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` |
-| `waystone-experimental-v31.3.patch` | `5b8a5b0af947e6462ea2359ab24a1a5286a1489247c4dcf58fa263efe2f75f21` |
+| `waystone-experimental-v31.3.patch` | `ec643721a7c6e3596c5f9c916ffdc15936c0645100f539fded061950eed2e192` |
 | `src/waystone/shrincs/LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
 | `src/waystone/shrincs/sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
 | `src/waystone/shrincs/sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |
