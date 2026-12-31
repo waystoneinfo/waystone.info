@@ -154,9 +154,10 @@ wait_for_end() { # SECONDS WHAT PGREP_ARGUMENT...
   echo "${what} still runs after ${tries} s" >&2
   return 1
 }
-# The second node of `smoke`, found by its data directory.
+# The second node of `smoke`, found by its data directory (arguments of pgrep and pkill).
+PEER_PROCESS=(-u "${USER_NAME}" -f -- "-datadir=${STATE}/peer( |\$)")
 wait_for_peer_end() { # SECONDS
-  wait_for_end "$1" "the second node" -u "${USER_NAME}" -f -- "-datadir=${STATE}/peer( |\$)"
+  wait_for_end "$1" "the second node" "${PEER_PROCESS[@]}"
 }
 # A machine on which `up` failed early has no service users yet, and pgrep refuses an unknown one. Only exit status 2 of
 # getent says that the user does not exist.
@@ -664,7 +665,8 @@ peer_check() {
   invalid="$(as_user "${cli[@]}" getchaintips 2>/dev/null | grep -c '"invalid"' || true)"
   local height
   height="$(as_user "${cli[@]}" getblockcount 2>/dev/null || echo -1)"
-  as_user "${cli[@]}" stop >/dev/null 2>&1 || true
+  # A node that does not take `stop` gets a signal, which is a clean shutdown as well.
+  as_user "${cli[@]}" stop >/dev/null 2>&1 || pkill "${PEER_PROCESS[@]}" || true
   if wait_for_peer_end 120; then
     rm -rf "${dir}"
   else
@@ -754,7 +756,8 @@ smoke() {
   [[ -e "${STATE}" && -e "${SITE_STATE}" ]] || die "${STATE} and ${SITE_STATE} do not exist; start the site with up"
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
   # peer_check starts with a new ${STATE}/peer; the second node of an earlier smoke may still write to the old one.
-  wait_for_peer_end 1 || die "${STATE}/peer is not deleted and nothing was tested; repeat smoke when that node has ended"
+  wait_for_peer_end 1 ||
+    die "${STATE}/peer is not deleted and nothing was tested; repeat smoke when that node has ended, or run down, which ends it and deletes the site with its chain"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
   # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.
   local playwright

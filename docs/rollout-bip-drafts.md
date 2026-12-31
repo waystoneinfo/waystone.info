@@ -305,7 +305,9 @@ Expected:
 Make this command a new unit with a name of its own, here `waystone-v3-node`, and leave the old unit file as it is;
 a drop-in would change the old unit and close the way back. In the unit leave out `timeout` and `-daemonwait`
 and use `Type=exec`, so that systemd watches the node itself and does not wait for its start; set `TimeoutStopSec=600`, so
-that a long shutdown is not cut off; add no `-pid` option, the node accepts only its default. End the node started above
+that a long shutdown is not cut off; add no `-pid` option, the node accepts only its default. Write `-datadir=` with
+exactly the path that `"$NEW/node"` stands for (`echo "$NEW/node"`), without quotes and without a `/` at the end:
+`node_gone` compares this text and would not find the node of the unit under another spelling. End the node started above
 before the unit starts:
 
 ```bash
@@ -335,8 +337,8 @@ The services of section 6 get new units in the same way.
    ```
 
    ```bash
-   BEFORE="$(new_cli getblockcount)"
-   mined() { [ "$(new_cli getblockcount)" -gt "$BEFORE" ]; }
+   BEFORE="$(new_cli -rpcclienttimeout=10 getblockcount)"; echo "$BEFORE"   # a height; when it is empty, repeat this line
+   mined() { [ "$(new_cli -rpcclienttimeout=10 getblockcount)" -gt "$BEFORE" ]; }
    systemctl enable --now waystone-v3-producer
    wait_for 60 "the producer answers" curl -sf -m 5 http://127.0.0.1:4082/health   # ok
    wait_for 120 "the first block" mined    # ok; at least four times WAYSTONE_BLOCK_INTERVAL_S
@@ -361,7 +363,7 @@ The services of section 6 get new units in the same way.
    database belongs to the old chain and stays where it is.
 
    ```bash
-   at_tip() { [ "$(curl -sf -m 5 http://127.0.0.1:3003/blocks/tip/height)" -ge "$(new_cli getblockcount)" ]; }
+   at_tip() { [ "$(curl -sf -m 5 http://127.0.0.1:3003/blocks/tip/height)" -ge "$(new_cli -rpcclienttimeout=10 getblockcount)" ]; }
    systemctl enable --now waystone-v3-electrs
    wait_for 300 "electrs has the node's height" at_tip   # ok
    curl -s http://127.0.0.1:3003/block-height/0      # 4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
@@ -468,30 +470,49 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    for unit in "${NEW_UNITS[@]}"; do systemctl disable --now "$unit"; done
    systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each unit that exists
    systemctl is-active "${NEW_UNITS[@]}"    # inactive (or failed), for each
-   new_cli stop                             # ends a node started by hand; "Could not connect" when none runs
+   pgrep -af '^([^ ]*/)?bitcoind( |$)'      # which node runs: see -datadir= in its line; nothing when none runs
+   while read -r pid args; do               # ends a new node that was started by hand, and no other node
+     case " $args " in
+       *" -datadir=$NEW/node "*) echo "ending $pid $args"; kill "$pid" ;;
+     esac
+   done < <(pgrep -af '^([^ ]*/)?bitcoind( |$)')
    wait_for 600 "the new node has ended" node_gone "$NEW/node"   # ok, only then go on
    node_gone "$OLD_NODE"                    # shows nothing, or an old node that still runs
    ```
+
+   Do not use `new_cli stop` here: both nodes have the same port and logins, so it would stop an old node that was never
+   stopped. `kill` without an option goes to the one process and is a clean shutdown as well.
 
    `TIMEOUT` means that a new node still runs and holds the ports. Do not start an old unit then. Find the process with
    `node_gone "$NEW/node"` and compare the directory in its line; when its `debug.log` shows no shutdown, end it with
    `kill <pid>`, never with `kill -9`, and repeat the wait.
 
-   A line of the last command is the old node, not a new one. When its old unit is `active`, it was never stopped: leave it
-   as it is. Otherwise it is still ending: go on only after the `ok` of
-   `wait_for 600 "the old node has ended" node_gone "$OLD_NODE"`, or its unit would fail.
+   A line of the last command is the old node, not a new one. Do not stop it; step 2 leaves it as it is when its unit runs
+   it and it answers, and otherwise waits for its end.
 
 2. Enable and start the old units, unchanged: first the node alone, and the others (producer, electrs, backend, status
    service) only when it answers. Undo what section 5 changed besides (a timer, cron). Give nginx its old roots and
    reload.
 
    ```bash
-   systemctl enable --now waystone-node            # the names of OLD_UNITS
-   wait_for 600 "the old node answers" node_up old_cli &&   # ok, only then the others start
+   # the names of OLD_UNITS; the old node has ended, or its unit runs it and it answers, so it was never stopped
+   old_ready() { node_gone "$OLD_NODE" || { timeout 10 systemctl is-active --quiet waystone-node && node_up old_cli; }; }
+   wait_for 600 "the old node has ended or was never stopped" old_ready &&   # ok, only then its unit starts
+     systemctl enable --now waystone-node &&
+     wait_for 600 "the old node answers" node_up old_cli &&   # ok
+     systemctl is-active waystone-node &&                     # active, only then the others start
      for unit in waystone-producer waystone-electrs waystone-backend waystone-status; do
        systemctl enable --now "$unit"
      done
    ```
+
+   `TIMEOUT` of the first wait: an old node still runs, and its unit was not started, because a unit that starts next to it
+   fails and with `Restart=no` stays stopped. Look at it with `node_gone "$OLD_NODE"` and at the end of its `debug.log`.
+   While it loads its chain or shuts down, repeat the block. When it does neither and its unit is not `active`, something
+   else started it: end it as in section 5, then repeat the block.
+
+   Anything but `active` after the `ok` of the second wait: the node that answers is not the one of the unit. The other
+   services were not started; find the node with the `pgrep` of step 1 and see what started it.
 
    ```bash
    old_site() { [ "$(curl -sf -m 10 https://waystone.info/api/block-height/0)" = 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206 ]; }
@@ -501,8 +522,9 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    ```
 
    `TIMEOUT` of the old node: when its unit is `active` or `activating` it may still load its chain, longer than usual if
-   section 5 showed `Result=timeout`. Read its `debug.log`; while that goes on, repeat the wait, and neither restart the
-   node nor start it with `-reindex`. When the unit has ended, `journalctl -u waystone-node` has the reason. `TIMEOUT` of
+   section 5 showed `Result=timeout`. Read its `debug.log`; while that goes on, repeat the block, and neither restart the
+   node nor start it with `-reindex`. When the unit is `inactive` or `failed`, the node has ended: repeat the block once, and
+   when it ends again, `journalctl -u waystone-node` has the reason; the other services stay stopped. `TIMEOUT` of
    the site: electrs answers only after it has caught up; read the logs of electrs and of the backend and check the
    configuration of nginx.
 

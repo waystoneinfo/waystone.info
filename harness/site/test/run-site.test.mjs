@@ -538,11 +538,103 @@ test('smoke refuses first while the second node of an earlier smoke still runs, 
     const refused = run('smoke');
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, reason);
-    assert.match(refused.stderr, /peer is not deleted and nothing was tested/);
+    assert.match(refused.stderr, /peer is not deleted and nothing was tested; .* or run down, which ends it/);
     assert.deepEqual(refused.calls.slice(1), [`pgrep -u waystone-explorer -f -- -datadir=${state}/peer( |$)`]);
     assert.equal(readFileSync(join(state, 'peer', 'blk00000.dat'), 'utf8'), 'chain');
   }
   rmSync(root, { recursive: true });
+});
+
+test('the second node of smoke gets a signal when it does not take stop, and its directory stays while it runs', () => {
+  const { root, calls, state, stub } = sandbox();
+  mkdirSync(state);
+  const part = (pattern) => {
+    const found = pattern.exec(SITE)?.[0];
+    assert.ok(found, String(pattern));
+    return found;
+  };
+  const script = [
+    `USER_NAME=waystone-explorer STATE="${state}" EVIDENCE="${root}" CORE_BIN=/none PEER_RPC_PORT=1`,
+    part(/^PEER_PROCESS=.*$/m),
+    part(/^wait_for_end\(\) \{[\s\S]*?^\}$/m),
+    part(/^wait_for_peer_end\(\) \{[\s\S]*?^\}$/m),
+    part(/^peer_check\(\) \{[\s\S]*?^\}$/m),
+    'node_cli() { echo tip; }',
+    'as_user() { case "$*" in *" stop") echo stop >>"$CALLS"; return "$STOP" ;; *hash) echo tip ;; *count) echo 1 ;; esac; }',
+    'peer_check',
+  ].join('\n');
+  stub('install', `mkdir "${state}/peer"`);
+  stub('pkill', `echo "pkill $*" >>"${calls}"`);
+  const check = (stop, ends) => {
+    writeFileSync(calls, '');
+    // The node runs until it was asked to end, when it ends at all.
+    stub('pgrep', ends ? 'exit 1' : 'exit 0');
+    const result = spawnSync('/bin/bash', ['-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${join(root, 'stubs')}:${process.env.PATH}`, CALLS: calls, STOP: String(stop) },
+    });
+    const synced = JSON.parse(readFileSync(join(root, 'peer.json'), 'utf8')).synced;
+    return { ...result, synced, calls: readFileSync(calls, 'utf8').trim().split('\n') };
+  };
+  const signal = `pkill -u waystone-explorer -f -- -datadir=${state}/peer( |$)`;
+
+  for (const [stop, expected] of [
+    [0, ['stop']], // it takes `stop`: no signal
+    [1, ['stop', signal]],
+  ]) {
+    const ended = check(stop, true);
+    assert.equal(ended.status, 0, ended.stderr);
+    assert.equal(ended.synced, true);
+    assert.deepEqual(ended.calls, expected);
+    assert.equal(existsSync(join(state, 'peer')), false);
+  }
+  const stuck = check(1, false);
+  assert.equal(stuck.status, 1);
+  assert.equal(stuck.synced, false);
+  assert.deepEqual(stuck.calls, ['stop', signal]);
+  assert.match(stuck.stderr, /^the second node still runs after 120 s\n.*\/peer is not deleted$/m);
+  assert.ok(existsSync(join(state, 'peer')));
+  rmSync(root, { recursive: true });
+});
+
+test('the way back of the rollout runbook ends only the new node and starts the old unit next to no old node', (t) => {
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  const back = text.slice(text.indexOf('\n## 9. '));
+  const bash = (script, env) =>
+    spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+
+  const loop = /^ {3}while read -r pid args; do[\s\S]*?^ {3}done [^\n]*$/m.exec(back)?.[0];
+  assert.ok(loop, 'the loop that ends the new node');
+  const ended = (list) =>
+    bash(`NEW=/new\npgrep() { printf '%s' "$LIST"; }\nkill() { echo "kill $*"; }\n${loop}`, { LIST: list })
+      .stdout.split('\n')
+      .filter((line) => line.startsWith('kill'));
+  const others = '7 /old/bin/bitcoind -datadir=/old/node -server=1\n8 bitcoind -datadir=/new/node2\n9 bitcoind\n';
+  assert.deepEqual(ended(''), []);
+  assert.deepEqual(ended(others), []);
+  assert.deepEqual(ended(`${others}10 /new/bin/bitcoind -datadir=/new/node -server=1\n`), ['kill 10']);
+  assert.doesNotMatch(/```bash\n([\s\S]*?)```/.exec(back)[1], /new_cli/);
+
+  const ready = /^ {3}old_ready\(\) \{.*\}$/m.exec(back)?.[0];
+  assert.ok(ready, 'old_ready');
+  for (const [gone, active, up, status] of [
+    [0, 1, 1, 0], // it has ended
+    [1, 0, 0, 0], // its unit runs it and it answers: never stopped
+    [1, 0, 1, 1], // it loads or ends
+    [1, 1, 0, 1], // it runs without its unit
+  ]) {
+    const result = bash(
+      `OLD_NODE=/old/node\nnode_gone() { return ${gone}; }\ntimeout() { return ${active}; }\n` +
+        `node_up() { return ${up}; }\n${ready}\nold_ready`,
+    );
+    assert.equal(result.status, status, `gone ${gone}, active ${active}, up ${up}: ${result.stderr}`);
+  }
+  assert.match(back, / old_ready &&[^\n]*\n {5}systemctl enable --now waystone-node &&\n/);
 });
 
 test('node_gone of the rollout runbook sees the node of one data directory and fails when pgrep cannot tell', (t) => {
