@@ -5,7 +5,16 @@ import assert from 'node:assert/strict';
 import { DOCS_ADDRESS, examples } from '../lib/examples.mjs';
 import { BRANDED, brandExplorerIndex, esc, renderSite, unesc } from '../lib/pages.mjs';
 import { decodeSegwitAddress } from '../lib/bech32.mjs';
-import { BURN_ADDRESS, NODE_FLAGS, PEER_FLAGS, PORTS, SOURCES } from '../lib/network.mjs';
+import {
+  BURN_ADDRESS,
+  DRAFTS,
+  GENESIS_HASH,
+  NODE_FLAGS,
+  PEER_FLAGS,
+  PORTS,
+  SOURCES,
+} from '../lib/network.mjs';
+import { KEY_TYPES } from '../lib/wayscript.mjs';
 
 const values = {
   siteUrl: 'http://127.0.0.1:4080/',
@@ -83,7 +92,20 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   const node = files['node/index.html'];
   for (const flag of PEER_FLAGS) assert.ok(node.includes(esc(flag)), flag);
   assert.ok(node.includes(SOURCES.core.sha256) && node.includes('c'.repeat(64)));
-  assert.ok(files['network/index.html'].includes(`127.0.0.1:${PORTS.p2p}`));
+  assert.ok(node.includes('&quot;waystone_rules_version&quot;: 3') && node.includes(GENESIS_HASH));
+  const network = files['network/index.html'];
+  assert.ok(network.includes(`127.0.0.1:${PORTS.p2p}`));
+  for (const fact of ['The DFX test network v3', GENESIS_HASH, 'd7c1d9b3', 'every 210000 blocks']) {
+    assert.ok(network.includes(fact), fact);
+  }
+  for (const key of KEY_TYPES) assert.ok(network.includes(`<td><code>${key.type}</code></td>`), key.type);
+  for (const draft of Object.values(DRAFTS)) {
+    for (const page of [network, node]) assert.ok(page.includes(`href="${draft.url}"`), draft.title);
+  }
+  // nothing of the earlier rules generations is left on a page
+  for (const [path, content] of Object.entries(files)) {
+    assert.ok(!/0xa[137]\b|Waystone v2|waystone_experimental|fabfb5da/.test(content), path);
+  }
   assert.match(docs, /no public faucet and no endpoint that mines, generates or pays/);
 });
 

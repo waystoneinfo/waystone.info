@@ -1,18 +1,23 @@
-// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, and shellcheck. The commands
-// that build and start services run only in run-site.sh itself (see README.md).
+// Static checks of run-site.sh, nginx.conf.in and run-explorer.sh against lib/network.mjs, the guard of the state
+// directories with stubs in place of every program that could change the machine, and shellcheck. The commands that
+// build and start services run only in run-site.sh itself (see README.md).
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   CLOSED_PATHS,
   FUNDING_PATHS,
+  GENESIS_HASH,
   NODE_FLAGS,
   PEER_FLAGS,
   PORTS,
   RPC_WHITELIST,
+  RULES_VERSION,
   SERVICE_USERS,
   SOURCES,
 } from '../lib/network.mjs';
@@ -48,6 +53,8 @@ test('ports and pins of run-site.sh agree with lib/network.mjs', () => {
   assert.equal(variable('ELECTRS_TAG'), SOURCES.electrs.tag);
   assert.equal(variable('ELECTRS_COMMIT'), SOURCES.electrs.commit);
   assert.equal(variable('CORE_VERSION'), SOURCES.core.version);
+  assert.equal(variable('GENESIS_HASH'), GENESIS_HASH);
+  assert.equal(Number(variable('RULES_VERSION')), RULES_VERSION);
   assert.match(NODE, new RegExp(`TARBALL_SHA256=${SOURCES.core.sha256}`));
 });
 
@@ -147,7 +154,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /for tool in iptables ip6tables/);
   assert.match(SITE, /rpcwhitelistdefault=0/);
   assert.deepEqual(Object.keys(RPC_WHITELIST).sort(), ['backend', 'electrs', 'producer', 'status', 'walletsync']);
-  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getnetworkinfo', 'getmempoolinfo']);
+  assert.deepEqual(RPC_WHITELIST.status, ['getblockchaininfo', 'getblockhash', 'getnetworkinfo', 'getmempoolinfo']);
   assert.deepEqual(RPC_WHITELIST.producer, [
     'getblockchaininfo',
     'getblockhash',
@@ -214,7 +221,7 @@ test('one system user per process, firewall rules, RPC whitelists; only the node
   assert.match(SITE, /start_service status "\$\{SITE_USER\}"/);
 });
 
-test('explorer: branding by configuration, a minimal patch, Waystone v2 signatures, no statistics, no upstream services', () => {
+test('explorer: branding by configuration, a minimal patch, P2MR inputs, no statistics, no upstream services', () => {
   const explorer = (name) => readFileSync(file(`../../explorer/${name}`), 'utf8');
   const config = JSON.parse(explorer('mempool-frontend-config.json'));
   assert.equal(config.CUSTOMIZATION, 'waystone-customize.json');
@@ -258,21 +265,19 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
       'frontend/src/app/shared/waystone/overview.component.scss',
       'frontend/src/app/shared/waystone/overview.component.ts',
       'frontend/src/app/shared/waystone/search.ts',
+      'frontend/src/app/shared/waystone/wayscript.ts',
     ],
   );
   assert.match(patch, /^\+ {4}this\.server\.listen\(config\.MEMPOOL\.HTTP_PORT, '127\.0\.0\.1'/m);
   assert.match(patch, /GNU AGPL v3[\s\S]*9b75f724f8002fdb78d6e6e5ba004cc75b06bf51/);
-  // The signature column of Waystone v2 inputs (../explorer/test/run.sh tests it on the patched source): a P2MR
-  // witness is read only through the exact encoding and the upstream leaf commitment, never as a blanket "signed".
-  assert.match(patch, /^\+export function parseWaystoneV2Input\(vin: Vin\): WaystoneV2Input \| null \{$/m);
+  // The reading of P2MR inputs (../explorer/test/run.sh tests it on the patched source): a witness is read only after
+  // the output is proven to commit to its leaf, and no label claims a verified signature.
+  assert.match(patch, /^\+export function parseP2mrInput\(vin: Vin\): P2mrInput \| null \{$/m);
   assert.match(
     patch,
-    /^\+ {4}\|\| computeLeafHash\(script, WAYSTONE_V2_LEAF_VERSION\) !== scriptpubkey\.slice\(4\)\) \{$/m,
+    /^\+ {2}if \(computeMerkleRoot\(script, version, path\) !== root\) \{ return unrecognized\(\); \}$/m,
   );
-  assert.match(
-    patch,
-    /^\+export const WAYSTONE_V2_SIGNATURE_LABEL = 'SIGHASH_ALL \(Waystone v2: [^']*not verified by the explorer\)';$/m,
-  );
+  assert.match(patch, /^\+ {2}return `[^`]*not verified by the explorer\)`;$/m);
   assert.doesNotMatch(
     patch,
     /^-.*(?:sighash: decodeSighashFlag|case 'v1_p2tr'|case 'v0_p2wpkh')/m,
@@ -287,6 +292,27 @@ test('explorer: branding by configuration, a minimal patch, Waystone v2 signatur
   );
   assert.match(SITE, /rm -rf "\$\{EXPLORER_ROOT\}\/resources\/favicons"/);
   assert.match(SITE, /node "\$\{APP\}\/site\/bin\/site\.mjs" brand/);
+});
+
+test('the rollout runbook names the hashes of the two patches and the network', (t) => {
+  // A copy of the harness in another repository has no runbook.
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  for (const path of [
+    'harness/regtest-node/waystone-experimental-v31.3.patch',
+    'harness/explorer/waystone-branding-v3.3.2.patch',
+  ]) {
+    const hash = createHash('sha256')
+      .update(readFileSync(file(`../../../${path}`)))
+      .digest('hex');
+    const row = text.split('\n').find((line) => line.startsWith('|') && line.includes(`\`${path}\``));
+    assert.ok(row?.includes(`\`${hash}\``), `${path} has the hash ${hash}`);
+  }
+  assert.ok(text.includes(SOURCES.core.sha256) && text.includes(GENESIS_HASH));
 });
 
 test('memory-safe builds: sequential, cached, one Angular worker, a RAM-sized heap, few cargo jobs, swap on small VMs', () => {
@@ -357,6 +383,146 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
     env: { PATH: process.env.PATH, WAYSTONE_HARNESS: '1' },
   });
   assert.equal(usage.status, 2);
+});
+
+/** run-site.sh in a directory of its own, with a stub for every program that could change the machine. */
+function sandbox() {
+  const root = mkdtempSync(join(tmpdir(), 'waystone-run-site-'));
+  const stubs = join(root, 'stubs');
+  const calls = join(root, 'calls');
+  mkdirSync(stubs);
+  // Every program that could reach the machine only records its call and fails; `rm` deletes below `root` alone.
+  const stub = (name, body) => writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const recorded =
+    'apt-get bash curl fallocate git install ip6tables iptables mkswap nginx node pgrep pkill runuser rustup ' +
+    'swapoff systemctl useradd';
+  for (const name of recorded.split(' ')) stub(name, `echo "${name} $*" >>"${calls}"\nexit 1`);
+  stub('swapon', 'echo present'); // so `up` makes no swap file
+  stub('sleep', 'exit 0');
+  stub('rm', `case "$*" in "-rf ${root}/"*) exec /bin/rm "$@" ;; esac`);
+  const state = join(root, 'explorer');
+  const site = join(root, 'site');
+  const run = (command) => {
+    writeFileSync(calls, '');
+    const result = spawnSync('/bin/bash', [file('../run-site.sh'), command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${stubs}:${process.env.PATH}`,
+        HOME: root,
+        WAYSTONE_HARNESS: '1',
+        WAYSTONE_EXPLORER_DIR: state,
+        WAYSTONE_SITE_DIR: site,
+      },
+    });
+    return { ...result, calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) };
+  };
+  return { root, calls, state, site, stub, run, marker: '.created-by-run-site' };
+}
+
+test('up, smoke, reset and down touch only state directories that up created itself', () => {
+  const { root, state, site, run, marker } = sandbox();
+
+  // no state: nothing is stopped
+  const none = run('down');
+  assert.equal(none.status, 0, none.stderr);
+  assert.match(none.stdout, /nothing to stop or delete/);
+  assert.deepEqual(none.calls, []);
+  const elsewhere = run('smoke'); // a site on the port with other directories is not tested
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stderr, /do not exist; start the site with up/);
+  assert.deepEqual(elsewhere.calls, []);
+
+  // a directory of someone else, either of the two: refused before anything is stopped, changed or deleted
+  for (const foreign of [state, site]) {
+    mkdirSync(join(foreign, 'node'), { recursive: true });
+    writeFileSync(join(foreign, 'node', 'blk00000.dat'), 'chain');
+    for (const command of ['down', 'reset', 'smoke', 'up']) {
+      const refused = run(command);
+      assert.equal(refused.status, 1, command);
+      assert.ok(refused.stderr.includes(`${foreign} was not created by this script`), refused.stderr);
+      assert.deepEqual(refused.calls, [], command);
+      assert.equal(readFileSync(join(foreign, 'node', 'blk00000.dat'), 'utf8'), 'chain');
+      assert.equal(existsSync(join(foreign, marker)), false);
+      assert.equal(existsSync(foreign === state ? site : state), false);
+    }
+    rmSync(foreign, { recursive: true });
+  }
+
+  // `up` marks what it creates (the build is a stub that fails), and `down` deletes it
+  const up = run('up');
+  assert.equal(up.status, 1);
+  assert.ok(up.calls.at(-1).includes('regtest-node/run.sh build'), up.calls.join('\n'));
+  for (const dir of [state, site]) assert.deepEqual(readdirSync(dir), [marker]);
+  const down = run('down');
+  assert.equal(down.status, 0, down.stderr);
+  assert.ok(down.calls.some((call) => call.startsWith('pkill ')));
+  for (const dir of [state, site]) assert.equal(existsSync(dir), false);
+  rmSync(root, { recursive: true });
+});
+
+test('up reports a site that already answers as success only with its own state and a node of this network', () => {
+  const { root, calls, state, site, stub, run, marker } = sandbox();
+  // A healthy site answers on the port, and `answer` is what the node of the state directory says.
+  stub('curl', `echo "curl $*" >>"${calls}"`);
+  stub('node', `echo "node $*" >>"${calls}"\ncat >/dev/null`);
+  const answer = ({ chain = 'regtest', rules = `  "waystone_rules_version": ${RULES_VERSION},\n`, genesis = GENESIS_HASH }) => {
+    writeFileSync(join(root, 'info'), `{\n  "chain": "${chain}",\n${rules}  "warnings": []\n}\n`);
+    writeFileSync(join(root, 'genesis'), `${genesis}\n`);
+    stub(
+      'runuser',
+      `echo "runuser $*" >>"${calls}"\ncase "$*" in\n*" getblockchaininfo") cat "${root}/info" ;;\n` +
+        `*" getblockhash 0") cat "${root}/genesis" ;;\n*) exit 1 ;;\nesac`,
+    );
+  };
+  const own = (dirs) => {
+    for (const dir of [state, site]) rmSync(dir, { recursive: true, force: true });
+    for (const [dir, marked] of dirs) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, marked ? marker : 'chain'), '');
+    }
+  };
+  const refused = (name, message) => {
+    const up = run('up');
+    assert.equal(up.status, 1, name);
+    assert.match(up.stderr, message, name);
+    assert.doesNotMatch(up.stdout, /already runs/, name);
+    // It only read: the port, and the node over its RPC.
+    for (const call of up.calls) assert.match(call, /^curl |^runuser .* (?:getblockchaininfo|getblockhash 0)$/, name);
+  };
+
+  answer({});
+  own([]);
+  refused('a site with other directories', /a site with other directories than .* answers on port 4080/);
+  own([[state, true]]);
+  refused('only one of the two directories', /a site with other directories/);
+  own([[state, false], [site, false]]);
+  refused('the state of an older version, without the marker', /was not created by this script/);
+  own([[state, true], [site, false]]);
+  refused('one directory without the marker', /was not created by this script/);
+
+  own([[state, true], [site, true]]);
+  for (const [name, node, message] of [
+    ['another chain', { chain: 'signet' }, /does not run the chain regtest/],
+    ['no rules version', { rules: '' }, /does not enforce rules version 3/],
+    ['the rules off', { rules: '  "waystone_rules_version": 0,\n' }, /does not enforce rules version 3/],
+    ['the generation before', { rules: '  "waystone_rules_version": 2,\n' }, /does not enforce rules version 3/],
+    ['a version that starts with 3', { rules: '  "waystone_rules_version": 31,\n' }, /does not enforce rules version 3/],
+    ['another genesis block', { genesis: '0f'.repeat(32) }, /the node runs another chain/],
+  ]) {
+    answer(node);
+    refused(name, message);
+  }
+  stub('runuser', `echo "runuser $*" >>"${calls}"\nexit 1`);
+  refused('a node that does not answer', /does not answer on port 18443/);
+
+  answer({});
+  const up = run('up');
+  assert.equal(up.status, 0, up.stderr);
+  assert.match(up.stdout, /already runs on 127\.0\.0\.1:4080/);
+  assert.deepEqual(readdirSync(state), [marker]);
+  // A fresh start asks the same questions.
+  assert.match(/^start_node\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1], /^ {2}require_network_node$/m);
+  rmSync(root, { recursive: true });
 });
 
 test('shellcheck (when installed)', (t) => {

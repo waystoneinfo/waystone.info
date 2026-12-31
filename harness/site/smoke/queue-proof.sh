@@ -4,7 +4,7 @@
 # EXPERIMENTAL, LOCALHOST ONLY: the proof of the producer's private submission queue on a real patched regtest node
 # (queue-proof.mjs). Builds the patched node like ../../regtest-node/run.sh (cached in WAYSTONE_CORE_DIR), starts its own
 # isolated node and producer, deletes their state at the end; evidence in WAYSTONE_QUEUE_EVIDENCE (JSON). Needs the
-# root `npm ci` and the installed @dfx.swiss/waystone (`npm ci`). Run it on purpose:
+# root `npm ci`. Run it on purpose:
 #
 #   WAYSTONE_HARNESS=1 bash harness/site/smoke/queue-proof.sh
 set -euo pipefail

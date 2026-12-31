@@ -1,28 +1,30 @@
 // Rendering test of the patched transaction list (run through test/render.sh): the built explorer of
 // WAYSTONE_EXPLORER_DIST in Chromium (Playwright from WAYSTONE_PLAYWRIGHT), every API request answered from
-// test/fixtures (public waystone.info transactions); five cases change a fixture inside the test browser only (a
-// malformed Waystone witness in one or two inputs, an input without witness, the grant signed SIGHASH_SINGLE |
-// ANYONECANPAY, a coinbase input). It checks the signature column and the
-// signature icons inline in the witness rows of the details view. Nothing leaves this machine.
+// the transactions of spends.mjs, some of them changed for one case (another key type or leaf version, a malformed
+// witness, an input without witness, the grant signed SIGHASH_SINGLE | ANYONECANPAY, a coinbase input). It checks the
+// signature column, the signature icons inline in the witness rows of the details view and the panel of the revealed
+// leaves. Nothing leaves this machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import * as spends from './spends.mjs';
 
 const DIST = process.env.WAYSTONE_EXPLORER_DIST;
 const PLAYWRIGHT = process.env.WAYSTONE_PLAYWRIGHT;
 if (!DIST || !PLAYWRIGHT) throw new Error('run through test/render.sh (WAYSTONE_EXPLORER_DIST, WAYSTONE_PLAYWRIGHT)');
 const { chromium } = createRequire(join(PLAYWRIGHT, 'package.json'))('playwright');
 
-const fixture = (txid) =>
-  JSON.parse(readFileSync(fileURLToPath(new URL(`fixtures/${txid}.json`, import.meta.url)), 'utf8'));
-const ONE = 'fceddd544f9237fad3476d07bce9b2b7ad777ad69a9d5ac4dbf8ce62923c4781';
-const TWO = 'd781c6136808bd55ce965a0cb55fc31ec0b5ad503a9f15d58685b6bbb9ca5dea';
-const GRANT = '2f3761a67e01f094532365d5c329116380722720d731cdf38d7837696eab17f8';
-const LABEL = 'SIGHASH_ALL (Waystone v2: secp256k1 + P-521 + SHRINCS; not verified by the explorer)';
+const { keyInput, p2mrInput, push, checksig, wayscriptKey, wayscriptSignature, filler, transaction } = spends;
+const ONE = spends.ONE.txid;
+const TWO = spends.TWO.txid;
+const GRANT = spends.GRANT.txid;
+const TRANSACTIONS = Object.fromEntries([spends.ONE, spends.TWO, spends.ZERO, spends.GRANT].map((tx) => [tx.txid, tx]));
+const fixture = (txid) => structuredClone(TRANSACTIONS[txid]);
+const LABEL =
+  'SIGHASH_ALL (Wayscript 0x43: secp256k1 + secp521r1 + SHRINCS stateless; not verified by the explorer)';
 
 const TYPES = {
   '.html': 'text/html',
@@ -46,7 +48,7 @@ test.after(async () => {
   server.close();
 });
 
-/** Answers the explorer's API for `tx` from the fixtures (a case may have changed `tx` beforehand). */
+/** Answers the explorer's API for `tx` from spends.mjs (a case may have changed `tx` beforehand). */
 async function routeApi(page, tx) {
   await page.routeWebSocket(/\/api\/v1\/ws/, () => {});
   await page.route(/\/api\//, (route) => {
@@ -54,7 +56,7 @@ async function routeApi(page, tx) {
     if (path === `/api/tx/${tx.txid}`) return route.fulfill({ json: tx });
     if (path === `/api/tx/${tx.txid}/outspends`) return route.fulfill({ json: tx.vout.map(() => ({ spent: false })) });
     if (path === '/api/blocks/tip/height') return route.fulfill({ body: String(tx.status.block_height + 1) });
-    return route.fulfill({ status: 404, body: 'not in the fixtures' });
+    return route.fulfill({ status: 404, body: 'not in spends.mjs' });
   });
 }
 
@@ -139,17 +141,41 @@ async function render(size, tx, mode) {
 }
 
 const withWitness = (txid, change) => {
-  const tx = structuredClone(fixture(txid));
+  const tx = fixture(txid);
   change(tx);
   return tx;
 };
+/** A transaction that spends `vin` alone. */
+const spending = (vin) => transaction([vin], [spends.ONE.vout[0]]);
+const PATH = [filler('step 1', 32), filler('step 2', 32)];
+const SINGLE = spending(keyInput(0x01, { path: PATH, annex: '50aabb' }));
+const STATEFUL = spending(keyInput(0x42, { depth: 20, hashType: 0x83 }));
+const UNDEFINED = spending(keyInput(0x43, { version: 0xc0 }));
+const UNKNOWN = spending(p2mrInput(checksig('04aa'), ['01']));
+/** A mandatory SHRINCS key, then one of two secp256k1 keys. */
+const MIXED = spending(
+  p2mrInput(
+    `${push(wayscriptKey(0x40, 'a'))}ad${checksig(wayscriptKey(0x01, 'b'))}${push(wayscriptKey(0x01, 'c'))}ba519c`,
+    ['', wayscriptSignature(0x01), wayscriptSignature(0x40)],
+  ),
+);
+/** A mandatory check of an unknown key type, then one of a secp256k1 key and another unknown one. */
+const MIXED_UNKNOWN = spending(
+  p2mrInput(`${push('04aa')}ad${checksig(wayscriptKey(0x01, 'b'))}${push('04bb')}ba51a2`, [
+    '',
+    wayscriptSignature(0x01),
+    'ff',
+  ]),
+);
+const DEEP = spending(keyInput(0x02, { path: Array.from({ length: 128 }, (_, i) => filler(`deep ${i}`, 32)) }));
+const NOTE = (tooltip) => ({ kind: 'unrecognized', tooltip });
 const KEY = { kind: 'sighash-1', tooltip: LABEL };
 const INLINE = { kind: 'inline key', tooltip: LABEL };
 const ACP = { kind: 'sighash-131', tooltip: 'SIGHASH_SINGLE | ACP' };
 const CASES = [
   // [name, tx, column in the default mode, column with ?sigs=all, inline icons of the details view]
-  ['one-input Waystone v2 transfer', fixture(ONE), [], [KEY], [INLINE]],
-  ['two-input Waystone v2 transfer', fixture(TWO), [], [KEY, KEY], [INLINE, INLINE]],
+  ['one-input transfer', fixture(ONE), [], [KEY], [INLINE]],
+  ['two-input transfer', fixture(TWO), [], [KEY, KEY], [INLINE, INLINE]],
   [
     'P2WPKH grant',
     fixture(GRANT),
@@ -161,18 +187,57 @@ const CASES = [
     ],
   ],
   [
-    'malformed Waystone witness (control block c2)',
-    withWitness(ONE, (tx) => (tx.vin[0].witness[2] = 'c2')),
+    'malformed witness (control block c3)',
+    withWitness(ONE, (tx) => (tx.vin[0].witness[2] = 'c3')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }],
     [],
   ],
   [
     'two inputs, the first malformed',
-    withWitness(TWO, (tx) => (tx.vin[0].witness[2] = 'c2')),
+    withWitness(TWO, (tx) => (tx.vin[0].witness[2] = 'c3')),
     [],
     [{ kind: 'unrecognized', tooltip: 'unrecognized signature' }, KEY],
     [INLINE],
+  ],
+  [
+    'key type 0x42, stateful SHRINCS, SIGHASH_SINGLE | ANYONECANPAY',
+    STATEFUL,
+    [
+      {
+        kind: 'sighash-131',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+    [
+      {
+        kind: 'sighash-131',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+    [
+      {
+        kind: 'inline key',
+        tooltip:
+          'SIGHASH_SINGLE | ACP (Wayscript 0x42: secp521r1 + SHRINCS stateful, depth 20; not verified by the explorer)',
+      },
+    ],
+  ],
+  [
+    'undefined leaf version 0xc0',
+    UNDEFINED,
+    [],
+    [NOTE('undefined leaf version 0xc0: the script does not run')],
+    [],
+  ],
+  [
+    'unknown key type 0x04',
+    UNKNOWN,
+    [],
+    [NOTE('unknown key type 0x04: every non-empty element succeeds, no signature is needed')],
+    [],
   ],
   [
     'an input without witness',
@@ -193,7 +258,7 @@ const CASES = [
     ],
   ],
   [
-    // A coinbase input: upstream reads no signature data at all (no _sigs, no _sigUnrecognized), as before the patch.
+    // A coinbase input: upstream reads no signature data at all (no _sigs, no _sigNotes), as before the patch.
     'coinbase input',
     withWitness(GRANT, (tx) => {
       tx.vin[0] = {
@@ -244,7 +309,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
       await trees.nth(1).waitFor();
       assert.equal(await trees.count(), 2);
       for (const tree of await trees.all()) {
-        for (const label of ['secp256k1', 'P-521', 'SHRINCS']) await tree.getByText(label, { exact: false }).first().waitFor();
+        for (const label of ['secp256k1', 'secp521r1', 'SHRINCS']) await tree.getByText(label, { exact: false }).first().waitFor();
       }
       assert.equal(await page.locator('tx-bowtie-graph').count(), 0);
       assert.ok(await panel.evaluate(el => el.previousElementSibling.innerText.includes('Transaction hex')));
@@ -333,6 +398,64 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
   });
 }
 
+test('the panel of a revealed leaf: Merkle path, control block, annex, key type, signature parts and the recommendation', async () => {
+  const context = await browser.newContext(VIEWPORTS.desktop);
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    const open = async (tx) => {
+      await page.unrouteAll();
+      await routeApi(page, tx);
+      await page.goto(`${BASE}/tx/${tx.txid}?mode=details`);
+      const panel = page.locator('#waystone .proof').first();
+      await panel.locator('.echarts svg').waitFor();
+      await panel.locator('summary').click();
+      return { panel, text: (await panel.innerText()).replace(/\s+/g, ' '), chart: panel.locator('.echarts svg') };
+    };
+    const single = await open(SINGLE);
+    assert.match(single.text, /One signature is required/);
+    assert.match(single.text, /recommend that every spending path requires at least one secp521r1 or SHRINCS signature/);
+    assert.match(single.text, /65 bytes · leaf version 0xc2 · 2 Merkle path hashes/);
+    assert.match(single.text, /3 bytes · 50aabb/);
+    assert.match(single.text, /0x01 · secp256k1/);
+    assert.equal(await single.panel.locator('tr.path').count(), 2);
+    assert.equal(await single.chart.getByText('Hidden path', { exact: false }).count(), 2);
+    const stateful = await open(STATEFUL);
+    assert.match(stateful.text, /secp521r1 131 bytes/);
+    assert.match(stateful.text, /SHRINCS 854 bytes · stateful, depth 20/);
+    assert.match(stateful.text, /SIGHASH_SINGLE \| ACP \(0x83\)/);
+    const triple = await open(spends.ONE);
+    assert.match(triple.text, /5,973 bytes · SIGHASH_ALL \(0x01\)/);
+    assert.match(triple.text, /1 byte · leaf version 0xc2 · 0 Merkle path hashes/);
+    assert.match(triple.text, /SHRINCS 5,777 bytes · stateless/);
+    assert.equal(await triple.panel.locator('tr.annex').count(), 0);
+    const undefinedLeaf = await open(UNDEFINED);
+    assert.match(undefinedLeaf.text, /Undefined leaf version 0xc0/);
+    assert.equal(await undefinedLeaf.panel.locator('tr.key').count(), 0);
+    assert.match((await open(UNKNOWN)).text, /Unknown key type 0x04/);
+    const mixed = await open(MIXED);
+    assert.match(mixed.text, /Key 0x40 required, and exactly 1 of 2 other keys/);
+    assert.doesNotMatch(mixed.text, /recommend that every spending path/);
+    assert.match(mixed.text, /0x40 · SHRINCS · required/);
+    assert.match(mixed.text, /0x01 · secp256k1 · exactly 1 of 2/);
+    await mixed.chart.getByText('1 required + exactly 1 of 2', { exact: false }).waitFor();
+    const mixedUnknown = await open(MIXED_UNKNOWN);
+    assert.match(mixedUnknown.text, /Check of key 0x04 required, and at least 1 of 2 other key checks/);
+    assert.match(mixedUnknown.text, /its check needs no signature/);
+    assert.match(mixedUnknown.text, /0x04 · unknown key type · check required/);
+    assert.match(mixedUnknown.text, /0x01 · secp256k1 · at least 1 of 2/);
+    await mixedUnknown.chart.getByText('1 required + at least 1 of 2', { exact: false }).waitFor();
+    assert.match(mixedUnknown.text, /Element 1 bytes/);
+    assert.match(mixedUnknown.text, /Element Empty/);
+    assert.doesNotMatch(mixedUnknown.text, /must sign/);
+    const deep = await open(DEEP);
+    assert.equal(await deep.panel.locator('tr.path').count(), 128);
+    await deep.chart.getByText('123 more levels', { exact: false }).waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
 test('small screens keep address changes, fees and expanded script hashes within the content area', async () => {
   const context = await browser.newContext({ ...VIEWPORTS.mobile, viewport: { width: 360, height: 800 } });
   try {
@@ -363,7 +486,7 @@ test('small screens keep address changes, fees and expanded script hashes within
 });
 
 test('search sends a zero-prefixed transaction and nonzero block to the correct routes', async () => {
-  const id = '00a7654215f5eea23f34e52798e6f45b99861f8ac929661b22f997016dc87a4b';
+  const id = spends.ZERO.txid;
   const context = await browser.newContext(VIEWPORTS.desktop);
   try {
     const page = await context.newPage();

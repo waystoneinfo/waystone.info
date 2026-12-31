@@ -1,0 +1,344 @@
+# Rollout: DFX test network v3 (the BIP drafts)
+
+For the operator who changes the running node, producer and site of <https://waystone.info/>. The network moves from
+generation 2 (standard regtest genesis `0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206`) to
+generation 3: the published BIP drafts Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS (BIP 363), on a
+new chain. The drafts are not active Bitcoin consensus and the coins of both chains have no value.
+
+**Three rules**
+
+1. The old chain is never deleted, moved or opened by the new node. Everything new gets new directories.
+2. Never run `run-site.sh` on the host: `down` and `reset` delete the node's data directory and the producer's state.
+   They refuse a directory that `run-site.sh up` of this version did not create (it has no file
+   `.created-by-run-site`), and so refuse the old chain; never create that file by hand. On the host use the host's own
+   service manager.
+3. Stop at the first check that does not show the expected output, and go back (section 9).
+
+**Order:** node and site, then wallet-api, then the app. A merge of wallet-api may reach DEV before the node is switched.
+That is harmless: wallet-api asks the node for `waystone_rules_version` 3 and the genesis hash below and answers 503
+"unavailable" until both match; it signs, submits and rolls back nothing. The reverse is harmless too: the older
+wallet-api looks for a field the new node no longer reports and is unavailable as well.
+
+## 1. Artefacts
+
+| Artefact | Value | Check |
+| --- | --- | --- |
+| This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
+| Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438` | `sha256sum` |
+| SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
+| Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `ceae075b8cb9fa3f84e14edc18fa2bfa497388b25c60340bb610b937761a6734` | `sha256sum` |
+| mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |
+| electrs v3.3.0 (unchanged) | commit `141215c349d5cfbabf8f2b925f3dcea59fed0510` | `run-site.sh` refuses any other |
+
+| SHRINCS file | SHA-256 |
+| --- | --- |
+| `LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
+| `sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
+| `sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |
+| `shrincs.c` | `7c3386c242922196e376435c30366aed97676f3bbc6129cfb7260eb4396bce91` |
+| `shrincs.h` | `64a1f919ce0c40412b83c955639f21f92da813cfecf5fcab94ed39e7c6b6a1f3` |
+
+The network they make:
+
+| Parameter | Value |
+| --- | --- |
+| chain, address prefix | `regtest`, `bcrt1` |
+| genesis hash | `4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a` |
+| message start | `d7c1d9b3` |
+| rules version | 3 |
+| subsidy | 50 BTC per block, halving every 210000 blocks |
+
+The genesis block has the time 1798675200 (2026-12-31 00:00 UTC). On a host whose clock is more than two hours
+behind it the node cannot run this chain.
+
+## 2. Build and prove, on a disposable machine
+
+A machine of the host's architecture and Ubuntu release with root, Node.js 24 and about 30 GB of free disk. **Not the
+host**: this section uses `run-site.sh`, which deletes chains.
+
+```bash
+git clone https://github.com/waystoneinfo/waystone.info.git && cd waystone.info   # check the commit
+sha256sum harness/regtest-node/*.patch harness/explorer/*.patch                   # equal to section 1
+npm ci
+export WAYSTONE_HARNESS=1
+bash harness/regtest-node/run.sh          # builds bitcoind, bitcoin-cli and waystone-draft-vectors, then every check
+bash harness/site/run-site.sh up          # the whole site on 127.0.0.1:4080
+bash harness/site/run-site.sh smoke
+bash harness/site/run-site.sh down
+```
+
+Expected: `run.sh` prints `== patch sha256` with the hash of section 1, runs the vectors of the drafts in the node's own
+code (`waystone-draft-vectors`, a check only; it is not installed on the host), the rules on and off and the refusal of
+other data directories, and ends with `== evidence in …`; `smoke` ends with `== smoke passed`. On a machine with 2 GiB of
+memory add 2 GiB of swap and set `WAYSTONE_BUILD_JOBS=1`. Then build the files of the public
+site. Only the explorer builds again; the node and electrs come from the cache:
+
+```bash
+export WAYSTONE_SITE_URL=https://waystone.info/ WAYSTONE_SOURCE_REF="$(git rev-parse HEAD)"
+export WAYSTONE_APP_URL=...               # the wallet address the running site links today
+bash harness/site/run-site.sh up          # do not run `smoke` with this URL: it would test the public site
+tar -C /var/lib -czf waystone-v3.tar.gz waystone-explorer/bin waystone-explorer/mempool waystone-site/app waystone-site/www
+sha256sum waystone-v3.tar.gz | tee waystone-v3.tar.gz.sha256
+bash harness/site/run-site.sh down
+```
+
+The archive holds programs and pages only: no login, no chain, no queue.
+
+## 3. Read the host, change nothing
+
+The layout of the host is not described in this repository. The names below are those of `run-site.sh`; compare each
+with the running services and correct it before going on.
+
+```bash
+# TO CHECK ON THE HOST: old paths, users and ports
+OLD_NODE=/var/lib/waystone-explorer/node          # data directory of the running node
+OLD_BIN=/var/lib/waystone-explorer/bin            # bitcoind, bitcoin-cli, electrs
+OLD_ELECTRS=/var/lib/waystone-explorer/electrs    # daemon/ (login) and db/
+OLD_PRODUCER=/var/lib/waystone-site/producer      # rpc.json, queue.json
+OLD_STATUS=/var/lib/waystone-site/status          # rpc.json
+RPC_PORT=18443
+SYNC_LOGIN=walletsync                             # user name in the login file of the wallet-api sync service
+# the systemd units of the old services, in the order in which they stop; nginx is not one of them
+OLD_UNITS=(waystone-producer waystone-status waystone-backend waystone-electrs waystone-node)
+# new paths, all on a disk with room for them, and the names of the new units; none may exist yet
+NEW=/var/lib/waystone-v3
+NEW_UNITS=(waystone-v3-producer waystone-v3-status waystone-v3-backend waystone-v3-electrs waystone-v3-node)
+```
+
+```bash
+ps -eo user,args | grep -E 'bitcoind|electrs|site.mjs|dist/index.js|nginx: master'   # users, paths, flags
+old_cli() { runuser -u waystone-explorer -- "$OLD_BIN/bitcoin-cli" -regtest -datadir="$OLD_NODE" -rpcport="$RPC_PORT" "$@"; }
+old_cli getblockhash 0          # 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206
+old_cli getblockcount           # write down
+old_cli getbestblockhash        # write down
+sha256sum "$OLD_BIN"/*          # write down
+test ! -e "$NEW" && echo free   # free
+systemctl is-enabled "${OLD_UNITS[@]}"; systemctl is-active "${OLD_UNITS[@]}"   # write down; enabled, active
+date -u                         # the clock is right
+df -h /var/lib
+```
+
+Also write down the commit of the release that runs now, the unit files or start commands of each service, the
+`WAYSTONE_*` settings of the producer (`WAYSTONE_SUBMIT_TOKEN_FILE`, `WAYSTONE_BLOCK_INTERVAL_S`), and keep a copy of all
+of them. Section 9 needs them.
+
+## 4. Prepare the new directories, the old services keep running
+
+```bash
+sha256sum -c waystone-v3.tar.gz.sha256                                    # OK
+install -d -m 0755 "$NEW" "$NEW/release"
+tar -C "$NEW/release" -xzf waystone-v3.tar.gz && chown -R root:root "$NEW/release"
+install -d -m 0700 -o waystone-explorer "$NEW/node"
+install -d -m 0700 -o waystone-electrs "$NEW/electrs" "$NEW/electrs/db" "$NEW/electrs/daemon" \
+  "$NEW/electrs/daemon/regtest" "$NEW/electrs/daemon/regtest/blocks"
+install -d -m 0700 -o waystone-producer "$NEW/producer"
+# The logins stay the same, so every client keeps its password. The queue is not copied: it belongs to the old chain.
+install -m 0600 -o waystone-explorer "$OLD_NODE/bitcoin.conf" "$NEW/node/bitcoin.conf"
+install -m 0600 -o waystone-electrs "$OLD_ELECTRS/daemon/regtest/.cookie" "$NEW/electrs/daemon/regtest/.cookie"
+install -m 0600 -o waystone-producer "$OLD_PRODUCER/rpc.json" "$NEW/producer/rpc.json"
+```
+
+The status service and the producer now also ask for the genesis hash, so the methods each login may call are written
+again from the release:
+
+```bash
+APP="$NEW/release/waystone-site/app"
+for name in electrs backend producer status; do
+  list="$(node --input-type=module -e "import { RPC_WHITELIST } from '$APP/site/lib/network.mjs'; console.log(RPC_WHITELIST['$name'].join(','))")"
+  sed -i "s|^rpcwhitelist=$name:.*|rpcwhitelist=$name:$list|" "$NEW/node/bitcoin.conf"
+done
+grep -E '^rpcwhitelist=' "$NEW/node/bitcoin.conf"      # status: getblockchaininfo,getblockhash,getnetworkinfo,getmempoolinfo
+grep -nE 'datadir|blocksdir|walletdir|reindex|includeconf|(^|\.)(settings|debuglogfile|pid|rpccookiefile)[[:space:]]*=' \
+  "$NEW/node/bitcoin.conf" || echo none                # none
+```
+
+A path in that file would lead the new node to the old directories; remove such a line from the new file only.
+
+The login of the wallet-api sync is not one of these four; its line was copied unchanged. wallet-api now identifies the
+network with `getblockchaininfo` and `getblockhash`; without either it stays unavailable on the right node too. Check the
+line (it holds method names, no password):
+
+```bash
+for method in getblockchaininfo getblockhash getblockcount getblock scantxoutset; do
+  grep -qE "^rpcwhitelist=$SYNC_LOGIN:(.*,)?$method(,|\$)" "$NEW/node/bitcoin.conf" && echo "ok $method" || echo "MISSING $method"
+done                                                                                          # five times ok
+grep -E "^rpcwhitelist=$SYNC_LOGIN:.*(generate|submitblock)" "$NEW/node/bitcoin.conf" || echo none    # none: it cannot mine
+```
+
+Add a missing method to that line of the new file only. When every method is missing, `SYNC_LOGIN` is wrong or the login
+has no line at all; a login without a line may call everything, so give it one with exactly these five methods.
+
+## 5. Switch the node
+
+Stop the old services in this order: producer, status service, explorer backend, electrs, node. Disable them as well: a
+unit that stays enabled starts again at the next boot, takes the ports and runs the old chain next to or instead of the
+new one. The unit files stay for the way back. nginx may stay up; its API answers errors until section 6 is done.
+
+```bash
+for unit in "${OLD_UNITS[@]}"; do systemctl disable --now "$unit"; done
+systemctl is-enabled "${OLD_UNITS[@]}"   # disabled, for each
+systemctl is-active "${OLD_UNITS[@]}"    # inactive, for each
+pgrep -a bitcoind || echo stopped        # stopped
+```
+
+`static` or `indirect` instead of `disabled` means that another unit or a timer starts it: disable that one too. A service
+that no systemd unit starts (cron, a script at boot) is taken out of its start the same way; write down what you changed.
+
+Start the new node with the flags of the old unit, but with the new program and the new directory, and without any other
+flag that names a path of the old installation. Before it creates or writes anything the node checks every path it will
+really use, whichever of the command line, `bitcoin.conf` and `settings.json` sets it. It writes only to `regtest` in its
+data directory and ends with an error such as `holds a chain without version 3` when that directory, or one above it,
+belongs to another chain, or `is not the default` when an option names another path; then correct the path and
+leave the old directory as it is. It also refuses every link and every foreign file or directory in `regtest`, so put
+`$NEW` itself on the disk that has room. The flags of this network are:
+
+```bash
+runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoind" -regtest -datadir="$NEW/node" \
+  -waystoneexperimental=1 -txindex=1 -listen=1 -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 \
+  -fixedseeds=0 -natpmp=0 -server=1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="$RPC_PORT" -daemon
+new_cli() { runuser -u waystone-explorer -- "$NEW/release/waystone-explorer/bin/bitcoin-cli" -regtest -datadir="$NEW/node" -rpcport="$RPC_PORT" "$@"; }
+new_cli getblockchaininfo
+new_cli getblockhash 0
+new_cli getblockcount
+```
+
+Expected:
+
+- `getblockchaininfo` has `"chain": "regtest"`, `"waystone_rules_version": 3` and `"waystone_drafts"` with the four commits
+  of `harness/sources.json`; `waystone_experimental` and `waystone_triple` are gone;
+- `getblockhash 0` answers `4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a`;
+- `getblockcount` answers `0`.
+
+Make this command a new unit with a name of its own, for example `waystone-v3-node`, and leave the old unit file as it is;
+a drop-in would change the old unit and close the way back. Stop the node started above (`new_cli stop`), then
+`systemctl enable --now` the new unit and repeat the three checks. The services of section 6 get new units in the same
+way.
+
+## 6. Switch the producer, electrs and the site
+
+1. **Producer.** Its new unit has the new program and `PRODUCER_DIR`; every other setting, also the token file of the
+   submission queue, is the one of the old unit:
+
+   ```bash
+   # run as waystone-producer
+   PRODUCER_DIR="$NEW/producer" WAYSTONE_RPC_PORT="$RPC_PORT" node "$APP/site/bin/site.mjs" producer
+   curl -s http://127.0.0.1:4082/health    # "ok":true, "lastError":null, "blocks" grows
+   new_cli getblockcount                   # grows by one per interval
+   cat "$NEW/producer/genesis"             # 4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
+   ```
+
+   The first start writes the genesis hash into the file `genesis` of its `PRODUCER_DIR`, and every start checks it, with
+   and without the submission queue. With a directory of another chain, or one without that file that already holds
+   `queue.json`, `fund-request.json` or `fund-last.json`, the producer ends at once, mines nothing and changes nothing:
+   `<directory>: the directory of a producer of another chain; start the producer with a new, empty PRODUCER_DIR`.
+   Correct `PRODUCER_DIR` in the unit then; do not delete the old files and do not write `genesis` by hand. (Empty means
+   no state: `rpc.json` is there from section 4.) With an old node the producer runs but mines nothing, and its log says
+   `wrong node: …`.
+
+2. **electrs.** Same flags as before, with `--daemon-dir "$NEW/electrs/daemon" --db-dir "$NEW/electrs/db"`. The old
+   database belongs to the old chain and stays where it is.
+
+   ```bash
+   curl -s http://127.0.0.1:3003/block-height/0      # 4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
+   curl -s http://127.0.0.1:3003/blocks/tip/height   # the node's height
+   ```
+
+3. **Explorer and pages.** The backend runs from `$NEW/release/waystone-explorer/mempool/backend` with its unchanged
+   configuration. If that has `CACHE_ENABLED` true, use a copy of it with a new `CACHE_DIR`: a cache of the old chain
+   would show old blocks. The status service runs from `$APP` with its unchanged `STATUS_DIR`. nginx gets
+   `$NEW/release/waystone-explorer/mempool/frontend/dist/mempool/browser` as the root of the explorer and
+   `$NEW/release/waystone-site/www` as the root of the pages; test the configuration, then reload.
+
+   ```bash
+   curl -s https://waystone.info/status.json
+   curl -s https://waystone.info/api/block-height/0
+   curl -s https://waystone.info/node/waystone-experimental-v31.3.patch | sha256sum       # section 1
+   curl -s https://waystone.info/licenses/waystone-branding-v3.3.2.patch | sha256sum      # section 1
+   ```
+
+   Expected: `status.json` has `"ok":true`, `"rulesVersion":3` and the genesis hash; the second answers the genesis hash;
+   `/network/` names the "DFX test network v3".
+
+The old chain is untouched, and a reboot starts the new services only:
+
+```bash
+du -sh "$OLD_NODE" "$OLD_ELECTRS" "$OLD_PRODUCER"   # still there
+systemctl is-enabled "${OLD_UNITS[@]}"              # disabled, for each
+systemctl is-enabled "${NEW_UNITS[@]}"              # enabled, for each
+```
+
+## 7. Fund the grant reserve of wallet-api
+
+The new chain has no coin of the old one, so the reserve that pays the welcome grants starts empty. Its address comes
+from the key of the sync service and does not change with the chain (both use `bcrt1q…`). The sync service logs it at
+every start: `waystone welcome grant reserve` with `address`. Take it from there; no key is needed or shown.
+
+```bash
+RESERVE=bcrt1q...                                    # from the log of the sync service
+PRODUCER_DIR="$NEW/producer" WAYSTONE_RPC_PORT="$RPC_PORT" node "$APP/site/bin/site.mjs" fund "$RESERVE"   # as root
+sleep 60; cat "$NEW/producer/fund-last.json"         # blockhash, height, matureAtHeight
+```
+
+Expected: `funding request for bcrt1q…: the next producer block pays its coinbase of 5000000000 sats there; …`. An error
+such as `the coinbase of block N pays 0 sats (no subsidy left)` or `wrong node: …` requests nothing; stop there. `no
+producer of this network has started with it` means a wrong `PRODUCER_DIR` or a producer that has not run yet.
+
+One coinbase pays more than 400,000 grants of 10,000 sats and 1,000 sats of fee. The sync service signs up to five
+grants at once, each from its own coin, so repeat the command until the reserve has five coinbases, each after the one
+before is in `fund-last.json` (a second pending request is refused). A coinbase can be spent after 100 blocks, about 50
+minutes at 30 s per block:
+
+```bash
+new_cli scantxoutset start "[\"addr($RESERVE)\"]"    # success true, 5 unspents, total_amount 250.00000000
+```
+
+## 8. wallet-api, then the app
+
+1. wallet-api with generation 3 and its migration reaches DEV through its normal release. Its settings stay: the same
+   RPC port, login file, queue port and token file. Expected: the log of the sync service names the reserve address and
+   no `unavailable`; the live routes answer with `"rulesVersion":3`.
+2. The app with generation 3 follows through its normal release. Expected: a new wallet shows a `bcrt1z…` address and,
+   after a block, a confirmed grant of 10,000 sats; the explorer shows the grant; a payment of that wallet is mined and
+   its page shows key type `0x43` with three signatures and "not verified by the explorer".
+
+An account of generation 2 gets a new address. Its old coins stay on the old chain and are not carried over.
+
+## 9. The way back
+
+Possible at every point: of the old installation sections 4 to 8 changed only which units start and the roots of nginx.
+
+1. Stop and disable producer, status service, explorer backend, electrs and node of the new chain, as far as they exist.
+   Keep `$NEW`; it is evidence.
+
+   ```bash
+   for unit in "${NEW_UNITS[@]}"; do systemctl disable --now "$unit"; done
+   systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each
+   pgrep -a bitcoind || echo stopped        # stopped
+   ```
+
+2. Enable and start the old units, unchanged, in the order node, producer, electrs, backend, status service. Undo what
+   section 5 changed besides (a timer, cron). Give nginx its old roots and reload.
+
+   ```bash
+   for unit in waystone-node waystone-producer waystone-electrs waystone-backend waystone-status; do   # names of OLD_UNITS
+     systemctl enable --now "$unit"
+   done
+   systemctl is-enabled "${OLD_UNITS[@]}"   # as written down in section 3
+   systemctl is-active "${OLD_UNITS[@]}"    # active, for each
+   ```
+
+3. Check the old chain:
+
+   ```bash
+   old_cli getblockhash 0                         # 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206
+   old_cli getblockhash <height of section 3>     # the block hash written down in section 3
+   ```
+
+4. wallet-api of generation 3 answers "unavailable" on the old node and changes nothing. To use the old chain again,
+   wallet-api and the app go back to their former releases as well.
+
+Never start the new node on the old data directory or the old node on the new one. The new node marks its data
+directory with the file `regtest/waystone_rules_version`. It checks the directory at every start, before it writes
+anything, and refuses one that holds a chain without that file or with another version in it, also with `-reindex`. The
+old node has no such check.

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # agent-resources: cpus=2
 #
-# EXPERIMENTAL, LOCALHOST ONLY: waystone.info, the network site of the Waystone test network, on one machine:
+# EXPERIMENTAL: a disposable copy of waystone.info, the site of the DFX test network v3, on one machine. It listens on
+# loopback only and is not the way to change the public deployment (`down` and `reset` DELETE the chain and all state,
+# but only in directories that `up` created and marked):
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
 # configuration plus a minimal patch, backend in esplora mode), the block producer, the status service, the static
 # pages (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
@@ -23,8 +25,7 @@
 # has none. Per user and address family an owner rule rejects every packet that does not use the loopback interface
 # and one rejects DNS (port 53, also over lo); `smoke` asserts that their counters stay 0. Every listener is on
 # 127.0.0.1. No DNS name, no public address, no secret of anyone.
-# Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git, the root `npm ci` of the repository and
-# the installed @dfx.swiss/waystone (`npm ci`).
+# Needs root on a disposable Ubuntu machine (a work VM), Node.js 22 or later, git and the root `npm ci` of the repository.
 set -euo pipefail
 
 if [[ "${WAYSTONE_HARNESS:-}" != "1" ]]; then
@@ -70,6 +71,9 @@ MEMPOOL_COMMIT=9b75f724f8002fdb78d6e6e5ba004cc75b06bf51
 ELECTRS_TAG=v3.3.0
 ELECTRS_COMMIT=141215c349d5cfbabf8f2b925f3dcea59fed0510
 CORE_VERSION=31.3
+# The network of lib/network.mjs: the genesis block and the rules version its node must have.
+GENESIS_HASH=4afd0e6341011a3e8157a2d3f29bda85344e8e16a7037236317e07e515b6f87a
+RULES_VERSION=3
 BRANDING_PATCH="${EXPLORER_DIR}/waystone-branding-${MEMPOOL_TAG}.patch"
 CORE_PATCH="${PACKAGE}/harness/regtest-node/waystone-experimental-v${CORE_VERSION}.patch"
 # Rust: rustup-init 1.29.4 for the machine's architecture (SHA-256 as published in
@@ -100,6 +104,31 @@ die() {
   echo "run-site.sh: $*" >&2
   exit 1
 }
+
+# `down` and `reset` delete the two state directories, whose default paths a public deployment may use as well. `up`
+# therefore creates them itself and marks them. `up`, `smoke` (it mines and replaces ${STATE}/peer), `reset` and `down`
+# refuse a directory without the marker before they change anything. `status` and `logs` do not ask for it: they only
+# read.
+MARKER=.created-by-run-site
+require_own_state() {
+  local dir
+  for dir in "${STATE}" "${SITE_STATE}"; do
+    if [[ -e "${dir}" && ! -f "${dir}/${MARKER}" ]]; then
+      die "${dir} was not created by this script (no ${MARKER} in it); nothing was stopped, changed or deleted"
+    fi
+  done
+}
+create_state() {
+  local dir
+  require_own_state
+  for dir in "${STATE}" "${SITE_STATE}"; do
+    [[ ! -e "${dir}" ]] || continue
+    mkdir -p "$(dirname "${dir}")"
+    mkdir -m 0755 "${dir}"
+    : >"${dir}/${MARKER}"
+  done
+}
+
 as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
 site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
@@ -213,7 +242,7 @@ build_electrs() {
 }
 
 # The explorer: the pinned mempool tag, the minimal patch (backend on 127.0.0.1, the footer's AGPL source notice, the
-# signature column of Waystone v2 inputs), and
+# display of P2MR inputs and Wayscript signatures), and
 # everything else as configuration: mempool-frontend-config.json with CUSTOMIZATION waystone-customize.json (enterprise
 # branding: own title, header and footer logo, dashboard widgets; no site_id, so no statistics), the site's icon and
 # logo, and the built index.html files rewritten by `site.mjs brand` (title, descriptions, no upstream meta or icons,
@@ -377,15 +406,27 @@ node_config() {
   chmod 0644 "${SYNC_TARGET}"
 }
 
+# The node of this state directory runs this network: chain regtest, the rules version and the genesis block above.
+require_network_node() {
+  local info genesis
+  info="$(node_cli getblockchaininfo 2>/dev/null)" || die "the node of ${STATE}/node does not answer on port ${RPC_PORT}"
+  [[ "${info}" == *'"chain": "regtest",'* ]] || die "the node does not run the chain regtest"
+  [[ "${info}" == *"\"waystone_rules_version\": ${RULES_VERSION},"* ]] ||
+    die "the node does not enforce rules version ${RULES_VERSION}"
+  genesis="$(node_cli getblockhash 0 2>/dev/null)" || die "the node does not answer getblockhash"
+  [[ "${genesis}" == "${GENESIS_HASH}" ]] || die "the node runs another chain (genesis block)"
+}
+
 start_node() {
   as_user "${CORE_BIN}/bitcoind" -regtest -datadir="${STATE}/node" -waystoneexperimental=1 -txindex=1 -listen=1 \
     -bind=127.0.0.1:18444 -listenonion=0 -discover=0 -connect=0 -dnsseed=0 -fixedseeds=0 -natpmp=0 -server=1 \
     -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -rpcport="${RPC_PORT}" -daemon
-  for _ in $(seq 1 60); do node_cli getblockcount >/dev/null 2>&1 && return 0; sleep 0.5; done
-  die "the node did not start"
+  for _ in $(seq 1 60); do node_cli getblockcount >/dev/null 2>&1 && break; sleep 0.5; done
+  node_cli getblockcount >/dev/null 2>&1 || die "the node did not start"
+  require_network_node
 }
 
-# A fresh chain gets the harness scenario: P2MR funding, valid spends of the three key types, rejected blocks. It runs
+# A fresh chain gets the harness scenario: P2MR funding, valid spends of the key types, rejected blocks. It runs
 # as root over the node's private loopback RPC (cookie); its coins stay with its own synthetic keys.
 fill_chain() {
   if [[ "$(node_cli getblockcount)" == "0" ]]; then
@@ -506,11 +547,17 @@ start_services() {
 }
 
 up() {
+  require_own_state
   if curl -sf --max-time 3 "http://127.0.0.1:${PORT}/status.json" >/dev/null; then
+    # A site that already answers is a success only when it is this one: the state of `up`, with a node of this network.
+    [[ -e "${STATE}" && -e "${SITE_STATE}" ]] ||
+      die "a site with other directories than ${STATE} and ${SITE_STATE} answers on port ${PORT}; nothing was changed"
+    require_network_node
     log "waystone.info already runs on 127.0.0.1:${PORT}"
     status
     return 0
   fi
+  create_state
   build
   firewall on
   node_config
@@ -526,7 +573,7 @@ up() {
 }
 
 status() {
-  echo "== waystone.info (EXPERIMENTAL, regtest-based Waystone network): ${SITE_URL}"
+  echo "== waystone.info (EXPERIMENTAL, DFX test network v3 on regtest): ${SITE_URL}"
   echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
   echo "   node RPC 127.0.0.1:${RPC_PORT} (private), P2P 127.0.0.1:${P2P_PORT} (compatible nodes on this machine)"
@@ -665,6 +712,9 @@ walletsync_check() {
 }
 
 smoke() {
+  require_own_state
+  # The site that answers on the port may belong to a deployment with other directories.
+  [[ -e "${STATE}" && -e "${SITE_STATE}" ]] || die "${STATE} and ${SITE_STATE} do not exist; start the site with up"
   curl -sf "http://127.0.0.1:${PORT}/status.json" >/dev/null || die "waystone.info does not run; start it with up"
   mkdir -p "${EVIDENCE}" "${CACHE}/site-tools"
   # Playwright: the machine's own installation with its browsers when it has one (work VMs do), else the pinned version.
@@ -686,7 +736,7 @@ smoke() {
   # The smoke's own test coins come from the isolated setup only: smoke.mjs mines to its own test address over the
   # node's private loopback RPC (cookie, root), never through the site.
   WAYSTONE_SITE_URL="${SITE_URL}" EVIDENCE="${EVIDENCE}" PLAYWRIGHT_DIR="${playwright}" \
-    WAYSTONE_PACKAGE="${PACKAGE}" NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
+    NODE_RPC_PORT="${RPC_PORT}" NODE_COOKIE="${STATE}/node/regtest/.cookie" \
     WAYSTONE_FRONT_API_URL="${WAYSTONE_FRONT_API_URL:-http://127.0.0.1:3000}" \
     WAYSTONE_REQUIRE_FRONT_API="${WAYSTONE_REQUIRE_FRONT_API:-0}" node "${HERE}/smoke/smoke.mjs" || failed=1
   sleep 1
@@ -747,6 +797,12 @@ stop_pidfile() {
 
 down() {
   local name user
+  require_own_state
+  if [[ ! -e "${STATE}" && ! -e "${SITE_STATE}" ]]; then
+    # The users and programs below may belong to a deployment with other directories: leave them alone.
+    log "neither ${STATE} nor ${SITE_STATE} exists: nothing to stop or delete"
+    return 0
+  fi
   for name in producer status; do stop_pidfile "${RUN}/${name}.pid"; done
   if [[ -f "${STATE}/web/nginx.pid" ]]; then
     runuser -u "${WEB_USER}" -- nginx -e "${STATE}/web/nginx-error.log" -c "${STATE}/web/nginx.conf" \
