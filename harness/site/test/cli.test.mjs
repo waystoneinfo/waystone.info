@@ -38,9 +38,15 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
 
   const www = join(dir, 'www');
   assert.equal(
-    await main(['render', www], { CORE_PATCH_SHA256: 'c'.repeat(64), BRANDING_PATCH_SHA256: 'b'.repeat(64) }, io),
+    await main(
+      ['render', www],
+      { CORE_PATCH_SHA256: 'c'.repeat(64), BRANDING_PATCH_SHA256: 'b'.repeat(64), DEFINITION_SHA256: 'd'.repeat(64) },
+      io,
+    ),
     0,
   );
+  const build = JSON.parse(readFileSync(join(www, 'standard', 'build.json'), 'utf8'));
+  assert.deepEqual([build.sha256, build.commit], ['d'.repeat(64), null]);
   assert.ok(
     readFileSync(join(www, 'docs', 'index.html'), 'utf8').includes('http://127.0.0.1:4080/api/blocks/tip/height'),
   );
@@ -51,9 +57,16 @@ test('rpcauth (JSON and cookie form), render, brand, usage; there is no faucet c
       WAYSTONE_SITE_URL: 'http://waystone.localhost:4080/',
       WAYSTONE_APP_URL: 'http://app.localhost/',
       WAYSTONE_SOURCE_REF: 'r1',
+      DEFINITION_SHA256: 'd'.repeat(64),
     },
     io,
   );
+  // Without the hash of the definition nothing is rendered.
+  for (const bad of [undefined, '', 'd'.repeat(63), 'd'.repeat(65), 'D'.repeat(64), 'g'.repeat(64), `${'d'.repeat(64)}\n`]) {
+    const refused = join(dir, 'refused');
+    await assert.rejects(main(['render', refused], { DEFINITION_SHA256: bad }, io), /DEFINITION_SHA256 must be 64/);
+    assert.equal(existsSync(refused), false);
+  }
   const docs = readFileSync(join(www, 'docs', 'index.html'), 'utf8');
   assert.ok(docs.includes('http://waystone.localhost:4080/api/') && docs.includes('http://app.localhost/'));
   assert.ok(readFileSync(join(www, 'licenses', 'index.html'), 'utf8').includes('r1'));

@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { encodeSegwitAddress } from '../lib/bech32.mjs';
 import {
   BURN_ADDRESS,
@@ -114,7 +114,7 @@ async function received(address) {
 }
 
 // 1. Routes.
-const PAGES = ['/', '/docs/', '/network/', '/node/', '/status', '/licenses/', '/tx/0000'];
+const PAGES = ['/', '/docs/', '/network/', '/standard/', '/node/', '/status', '/licenses/', '/tx/0000'];
 for (const path of PAGES) {
   await check(`page ${path}`, async () => {
     const response = await call('GET', path);
@@ -143,6 +143,20 @@ for (const path of [
     return { bytes: response.text.length };
   });
 }
+await check('the definition of the standard: the file of the repository, byte for byte, with its hash and type', async () => {
+  const [data, build] = await Promise.all(['sources', 'build'].map((name) => call('GET', `/standard/${name}.json`)));
+  for (const response of [data, build]) {
+    must(response.status === 200, `HTTP ${response.status}`);
+    must(response.headers['content-type'] === 'application/json', `content type ${response.headers['content-type']}`);
+    must(/max-age=\d+/.test(response.headers['cache-control'] ?? ''), 'not cacheable');
+    must(response.headers['x-content-type-options'] === 'nosniff', 'no nosniff');
+  }
+  must(data.text === readFileSync(new URL('../../sources.json', import.meta.url), 'utf8'), 'another file than the repository');
+  const { sha256, commit } = JSON.parse(build.text);
+  must(sha256 === createHash('sha256').update(data.text).digest('hex'), 'build.json names another SHA-256');
+  must(JSON.parse(data.text).chain.genesis.hash === GENESIS_HASH, 'another genesis block');
+  return { sha256, commit };
+});
 await check(
   'closed routes: external-data, services, mining, statistics, lightning, accelerations, internals; huge histories',
   async () => {
@@ -532,6 +546,7 @@ await check('explorer search: regtest addresses (bcrt1p…, P2MR bcrt1z…) and 
 for (const [name, path, text] of [
   ['03-status', 'status', 'Overall'],
   ['04-network', 'network/', 'all services up'],
+  ['04b-standard', 'standard/', 'not active Bitcoin consensus'],
   ['05-docs', 'docs/', 'Examples'],
   ['06-node', 'node/', 'waystoneexperimental'],
   ['07-licenses', 'licenses/', 'AGPL'],

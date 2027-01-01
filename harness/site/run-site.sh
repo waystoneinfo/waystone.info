@@ -6,7 +6,7 @@
 # but only in directories that `up` created and marked):
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
 # configuration plus a minimal patch, backend in esplora mode), the block producer, the status service, the static
-# pages (/docs/, /network/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
+# pages (/docs/, /network/, /standard/, /node/, /status, /licenses/), all behind one nginx on 127.0.0.1:4080. There is NO public
 # faucet and no path that mines, pays or reaches the node's RPC: test coins exist only inside this isolated setup (the
 # harness mines to its own test address over the node's private loopback RPC, e.g. in `smoke`) and in the
 # authenticated DFX wallet-api live workflow (passkey session, limits).
@@ -508,7 +508,10 @@ render_site() {
   WAYSTONE_SITE_URL="${SITE_URL}" WAYSTONE_APP_URL="${APP_URL}" WAYSTONE_BLOCK_INTERVAL_S="${BLOCK_INTERVAL_S}" \
     CORE_PATCH_SHA256="$(sha256sum "${CORE_PATCH}" | cut -d' ' -f1)" \
     BRANDING_PATCH_SHA256="$(sha256sum "${BRANDING_PATCH}" | cut -d' ' -f1)" \
+    DEFINITION_SHA256="$(sha256sum "${HERE}/../sources.json" | cut -d' ' -f1)" \
     site_cmd render "${WWW}" >/dev/null
+  # The definition of the standard, byte for byte: its followers compare the hash with the file of the repository.
+  cp "${HERE}/../sources.json" "${WWW}/standard/sources.json"
   cp "${CORE_PATCH}" "${WWW}/node/"
   cp "${BRANDING_PATCH}" "${WWW}/licenses/"
   cp "${HERE}/LICENSES.md" "${WWW}/licenses/LICENSES.md"
@@ -574,7 +577,7 @@ up() {
 
 status() {
   echo "== waystone.info (EXPERIMENTAL, DFX test network v3 on regtest): ${SITE_URL}"
-  echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  node /node/  status /status  (no funding endpoint)"
+  echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  standard /standard/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
   echo "   node RPC 127.0.0.1:${RPC_PORT} (private), P2P 127.0.0.1:${P2P_PORT} (compatible nodes on this machine)"
   # Every listener of the site's programs and users, IPv4 and IPv6: status fails when one is not on loopback.

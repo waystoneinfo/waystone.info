@@ -16,36 +16,131 @@ export const HRP = 'bcrt';
 /** P2P message start of this network (pchMessageStart, hex as on the wire). */
 export const MAGIC = 'd7c1d9b3';
 export const HALVING_INTERVAL = 210_000;
+/** nTime of the genesis block (Unix seconds) and the subsidy of the first blocks in coins. */
+export const GENESIS_TIME = 1_798_675_200;
+export const INITIAL_SUBSIDY = 50;
+/** The rest of the genesis header; its Merkle root is that of Bitcoin Core's own genesis coinbase, unchanged. */
+export const GENESIS_HEADER = Object.freeze({
+  version: 1,
+  bits: '207fffff',
+  nonce: 1,
+  merkleRoot: '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b',
+});
+/** The first block whose spends have to follow the rules. */
+export const RULES_FROM_HEIGHT = 0;
+/** The default of the producer and of run-site.sh in seconds. No rule: the operator of a producer may set another one. */
+export const BLOCK_INTERVAL_S = 30;
 
-const draft = (title, repository, commit, file) =>
-  Object.freeze({ title, commit, url: `https://github.com/${repository}/blob/${commit}/${file}` });
+/**
+ * The public addresses of the definition of the standard. They are stable: followers link to them. `file` in `repository`
+ * is what `data` serves, byte for byte; `build` names the commit and the SHA-256 of the served file.
+ */
+export const DEFINITION = Object.freeze({
+  page: 'https://waystone.info/standard/',
+  data: 'https://waystone.info/standard/sources.json',
+  build: 'https://waystone.info/standard/build.json',
+  repository: 'waystoneinfo/waystone.info',
+  file: 'harness/sources.json',
+});
+/** The version of the form of ../sources.json: it grows when a field goes away or changes its meaning. */
+export const DEFINITION_FORMAT = 1;
+
+// The files under lib/ run without ../sources.json (run-site.sh installs only bin/ and lib/), so the pins stand here a
+// second time; test/node-check.test.mjs and test/standard.test.mjs check that both are equal.
+const textUrl = (repository, commit, file) => `https://github.com/${repository}/blob/${commit}/${file}`;
+/** `title`, `bip`, `status`, `assigned`, `requires` and `replaces` are what the header of the text says at the commit, also a "?". */
+const draft = (title, repository, commit, file, header) =>
+  Object.freeze({
+    title,
+    repository,
+    commit,
+    file,
+    ...header,
+    url: textUrl(repository, commit, file),
+    pullRequestUrl: `https://github.com/${repository}/pull/${header.pullRequest}`,
+  });
+/** The day on which the commits of the drafts were pinned (../sources.json verifiedAt). */
+export const PINNED_ON = '2026-12-30';
 /** The drafts the node enforces, by the names of getblockchaininfo waystone_drafts (../sources.json pins the commits). */
 export const DRAFTS = Object.freeze({
   waystone: draft(
-    'Waystone (Pay to Merkle Root)',
+    'Waystone',
     'BitcoinWaystone/bips',
     'e656aaba7c9838165a531de302e754f3c4307cac',
     'bip-waystone.md',
+    {
+      pullRequest: 2,
+      bip: '?',
+      status: 'Draft',
+      assigned: '?',
+      requires: ['141', '350', '363', 'BIP-Wayscript', 'BIP-schnorr-521'],
+      replaces: '360',
+    },
   ),
   wayscript: draft(
     'Wayscript',
     'BitcoinWaystone/bips',
     '411ae09456b249a0410ce0a06d2600cd4137f228',
     'bip-wayscript.md',
+    {
+      pullRequest: 1,
+      bip: '?',
+      status: 'Draft',
+      assigned: '?',
+      requires: ['340', '341', '342', '363', 'BIP-Waystone', 'BIP-Schnorr-secp521r1'],
+    },
   ),
   secp521r1_schnorr: draft(
     'Schnorr Signatures for secp521r1',
     'BitcoinWaystone/bips',
     '32ad551193791e36c4aad572d3f42951129798d9',
     'bip-schnorr-secp521r1.md',
+    { pullRequest: 3, bip: '?', status: 'Draft', assigned: '?', requires: [] },
   ),
   shrincs: draft(
-    'SHRINCS: A Compact Hash-Based Signature Scheme (BIP 363)',
+    'SHRINCS: A Compact Hash-Based Signature Scheme',
     'bitcoin/bips',
     '19e39029f73ff8a1b096ec67798d8d9675955406',
     'bip-0363.md',
+    { pullRequest: 2407, bip: '363', status: 'Draft', assigned: '2026-12-15', requires: [] },
   ),
 });
+
+const existingBip = (bip, title, status) => {
+  const [repository, commit] = ['bitcoin/bips', '242abfcffd4c15bba17513ef707931063954bebb'];
+  const file = `bip-0${bip}.mediawiki`;
+  return Object.freeze({ bip, title, status, repository, commit, file, url: textUrl(repository, commit, file) });
+};
+/** The numbered BIPs that the Requires lines of the drafts name, without BIP 363, which is one of the drafts. */
+export const REQUIRED_BIPS = Object.freeze([
+  existingBip('141', 'Segregated Witness (Consensus layer)', 'Deployed'),
+  existingBip('340', 'Schnorr Signatures for secp256k1', 'Deployed'),
+  existingBip('341', 'Taproot: SegWit version 1 spending rules', 'Deployed'),
+  existingBip('342', 'Validation of Taproot Scripts', 'Deployed'),
+  existingBip('350', 'Bech32m format for v1+ witness addresses', 'Deployed'),
+]);
+/** A separate draft that this network does not implement; /standard/ compares it with the Waystone draft. */
+export const COMPARED_BIP = Object.freeze({
+  ...existingBip('360', 'Pay-to-Merkle-Root (P2MR)', 'Draft'),
+  version: '0.13.0',
+});
+
+/** The recorded run of ../regtest-node/run.sh, with the SHA-256 of the node patch it ran with. */
+export const VERIFICATION = Object.freeze({
+  record: 'https://github.com/waystoneinfo/waystone.info/pull/5',
+  commit: 'e580aeb9f3b80872efb60e3cb137faeee175f870',
+  patchSha256: 'ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438',
+  platform: 'arm64 Linux',
+  secp521r1Signatures: { passed: 103, total: 103 },
+  secp521r1Points: { passed: 13, total: 13 },
+  secp521r1MoreSignatures: { passed: 80, total: 80 },
+  secp521r1MoreEncodings: { passed: 1042, total: 1042 },
+  shrincs: { passed: 1490, total: 1490 },
+  transactionsRulesOn: { passed: 314, total: 314, valid: 125, refused: 189 },
+  transactionsRulesOff: { passed: 314, total: 314 },
+});
+/** The last commit of this repository with the rules from before the drafts (its regtest-node/README.md describes them). */
+export const EARLIER_RULES_COMMIT = '6f4981c0b074fb379fd06d45d00bdc8363312724';
 
 /** Every listener of the site: all on 127.0.0.1. The site has no faucet: test coins come only from the harness's
  * private loopback RPC (mining to a test address) and from the authenticated DFX wallet-api live faucet. */
@@ -90,12 +185,25 @@ export const SOURCES = Object.freeze({
     commit: '141215c349d5cfbabf8f2b925f3dcea59fed0510',
     license: 'MIT',
   },
+  shrincs: {
+    name: '21Fruits/shrincs-c',
+    url: 'https://github.com/21Fruits/shrincs-c',
+    commit: '34992dc17533c29c7f61d58eebd37ee740e4ab3a',
+    license: 'MIT',
+  },
   repository: {
     name: 'waystoneinfo/waystone.info',
     url: 'https://github.com/waystoneinfo/waystone.info',
     path: 'harness/site',
     license: 'MIT',
   },
+});
+
+/** What the mempool of a node takes and relays; smoke/smoke.mjs asks a running node. */
+export const POLICY = Object.freeze({
+  mempool: `Bitcoin Core ${SOURCES.core.version}, unchanged`,
+  relaysPaymentsToP2mr: true,
+  relaysSpendsOfP2mr: false,
 });
 
 /** The node flags of the main node (run-site.sh starts it with exactly these, plus -datadir and -rpcport). */
@@ -115,6 +223,9 @@ export const NODE_FLAGS = Object.freeze([
   '-rpcbind=127.0.0.1',
   '-rpcallowip=127.0.0.1',
 ]);
+
+/** The one of these flags that turns the rules on. */
+export const RULES_OPTION = NODE_FLAGS.find((flag) => flag.startsWith('-waystone'));
 
 /** The flags a compatible node uses to join (the second node of the smoke test uses exactly these). */
 export const PEER_FLAGS = Object.freeze([
