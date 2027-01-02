@@ -133,15 +133,15 @@ as_user() { runuser -u "${USER_NAME}" -- "$@"; }
 node_cli() { as_user "${CLI[@]}" "$@"; }
 site_cmd() { node "${APP}/site/bin/site.mjs" "$@"; }
 
-# Waits until no process matches the pgrep arguments, at most SECONDS; fails and says why when one still runs or when
-# pgrep cannot tell: only its exit status 1 means that no process matches. `bitcoin-cli stop` answers before the node has
+# Waits until COMMAND (pgrep or node_processes) finds no process, at most SECONDS; fails and says why when one still runs
+# or when pgrep cannot tell: only exit status 1 means that there is none. `bitcoin-cli stop` answers before the node has
 # written its state and ended, and from then on the process is no longer named bitcoind.
-wait_for_end() { # SECONDS WHAT PGREP_ARGUMENT...
+wait_for_end() { # SECONDS WHAT COMMAND...
   local tries="$1" what="$2" status
   shift 2
   for _ in $(seq "${tries}"); do
     status=0
-    pgrep "$@" >/dev/null || status=$?
+    "$@" >/dev/null || status=$?
     case "${status}" in
       0) sleep 1 ;;
       1) return 0 ;;
@@ -154,10 +154,41 @@ wait_for_end() { # SECONDS WHAT PGREP_ARGUMENT...
   echo "${what} still runs after ${tries} s" >&2
   return 1
 }
-# The second node of `smoke`, found by its data directory (arguments of pgrep and pkill).
-PEER_PROCESS=(-u "${USER_NAME}" -f -- "-datadir=${STATE}/peer( |\$)")
+# Prints the process IDs of USER's nodes with exactly this data directory. Exit status 0: one runs; 1: none does; any
+# other: pgrep failed, nothing is known. A path is no pattern (`pgrep -f` would read one as a regular expression), so each
+# argument in /proc is compared as plain text, or as another spelling of the same directory. A process whose arguments
+# cannot be read counts as running, without its ID, unless it has ended (gone, or a zombie, which writes nothing more).
+node_processes() { # USER DATADIR
+  local pids pid argument state arguments result=1 status=0
+  pids="$(pgrep -u "$1")" || status=$?
+  [[ "${status}" == 0 ]] || return "${status}"
+  for pid in ${pids}; do
+    arguments=()
+    { mapfile -d '' -t arguments <"/proc/${pid}/cmdline"; } 2>/dev/null || true
+    if [[ "${#arguments[@]}" == 0 ]]; then
+      state="$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/${pid}/status" 2>/dev/null || true)"
+      [[ "${state}" == Z || ! -e "/proc/${pid}" ]] || result=0
+      continue
+    fi
+    for argument in "${arguments[@]}"; do
+      [[ "${argument}" == -datadir=* ]] || continue
+      argument="${argument#-datadir=}"
+      if [[ "${argument}" == "$2" || "${argument}" -ef "$2" ]]; then
+        echo "${pid}"
+        result=0
+        break
+      fi
+    done
+  done
+  return "${result}"
+}
+# The second node of `smoke`, found by its data directory.
 wait_for_peer_end() { # SECONDS
-  wait_for_end "$1" "the second node" "${PEER_PROCESS[@]}"
+  wait_for_end "$1" "the second node" node_processes "${USER_NAME}" "${STATE}/peer"
+}
+signal_peer() {
+  local pid
+  for pid in $(node_processes "${USER_NAME}" "${STATE}/peer"); do kill "${pid}" 2>/dev/null || true; done
 }
 # A machine on which `up` failed early has no service users yet, and pgrep refuses an unknown one. Only exit status 2 of
 # getent says that the user does not exist.
@@ -354,9 +385,11 @@ install_nginx() {
 distro_nginx_off() {
   if command -v systemctl >/dev/null; then systemctl disable --now nginx >/dev/null 2>&1 || true; fi
   rm -f /etc/nginx/sites-enabled/default
-  local pid
+  local pid title
   for pid in $(pgrep -f 'nginx: master process' || true); do
-    grep -q -- "${STATE}/web/nginx.conf" "/proc/${pid}/cmdline" 2>/dev/null || kill "${pid}" 2>/dev/null || true
+    # nginx writes its arguments into one title, separated by spaces. Without one (it has just ended) nothing is signalled.
+    title="$({ tr '\0' ' ' <"/proc/${pid}/cmdline"; } 2>/dev/null || true)"
+    [[ -z "${title}" || "${title} " == *" -c ${STATE}/web/nginx.conf "* ]] || kill "${pid}" 2>/dev/null || true
   done
   return 0
 }
@@ -666,7 +699,7 @@ peer_check() {
   local height
   height="$(as_user "${cli[@]}" getblockcount 2>/dev/null || echo -1)"
   # A node that does not take `stop` gets a signal, which is a clean shutdown as well.
-  as_user "${cli[@]}" stop >/dev/null 2>&1 || pkill "${PEER_PROCESS[@]}" || true
+  as_user "${cli[@]}" stop >/dev/null 2>&1 || signal_peer
   if wait_for_peer_end 120; then
     rm -rf "${dir}"
   else
@@ -853,13 +886,13 @@ down() {
   pkill -u "${BACKEND_USER}" -f "dist/index.js" 2>/dev/null || true
   pkill -u "${ELECTRS_USER}" -x electrs 2>/dev/null || true
   if [[ -x "${CORE_BIN}/bitcoin-cli" ]] && node_cli stop 2>/dev/null; then
-    wait_for_end 120 "the node" -u "${USER_NAME}" || log "the node has not ended by itself; it gets a signal now"
+    wait_for_end 120 "the node" pgrep -u "${USER_NAME}" || log "the node has not ended by itself; it gets a signal now"
   fi
   for user in "${SERVICE_USERS[@]}"; do pkill -u "${user}" 2>/dev/null || true; done
   # Nothing is deleted under a process that still writes, and the next `up` finds the ports free.
   for user in "${SERVICE_USERS[@]}"; do
     if no_such_user "${user}"; then continue; fi
-    wait_for_end 60 "a process of ${user}" -u "${user}" || die "${STATE} and ${SITE_STATE} are not deleted"
+    wait_for_end 60 "a process of ${user}" pgrep -u "${user}" || die "${STATE} and ${SITE_STATE} are not deleted"
   done
   # No distro nginx either (an Ubuntu package install would have started it on 0.0.0.0:80).
   distro_nginx_off

@@ -40,7 +40,8 @@ neither directory exists, `down` does nothing and `smoke` refuses.
 `down` waits for every process of the service users to end before it deletes the directories. When one still runs after
 the bound, or when `pgrep` cannot tell, it deletes nothing, says why and ends with an error (`reset` then starts nothing).
 `smoke` refuses, before it tests anything, while the second node of an earlier `smoke` still runs or when `pgrep` cannot
-tell; repeat it when that node has ended, or run `down`.
+tell; repeat it when that node has ended, or run `down`. It finds that node by its data directory, compared as plain text
+and not as a pattern, so a path may hold `+`, `.` or a space, and one that only begins the same is another node.
 
 ```bash
 npm ci

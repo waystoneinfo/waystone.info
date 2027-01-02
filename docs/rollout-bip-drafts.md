@@ -106,7 +106,7 @@ RPC_PORT=18443
 SYNC_LOGIN=walletsync                             # user name in the login file of the wallet-api sync service
 # the systemd units of the old services, in the order in which they stop; nginx is not one of them
 OLD_UNITS=(waystone-producer waystone-status waystone-backend waystone-electrs waystone-node)
-# new paths, all on a disk with room for them, and the names of the new units; none may exist yet
+# new paths, without a space in them, all on a disk with room for them, and the names of the new units; none may exist yet
 NEW=/var/lib/waystone-v3
 NEW_UNITS=(waystone-v3-producer waystone-v3-status waystone-v3-backend waystone-v3-electrs waystone-v3-node)
 ```
@@ -160,6 +160,23 @@ end_node() { # DATADIR: a clean shutdown (SIGTERM) of the bitcoind of exactly th
     esac
   done < <(pgrep -af '^([^ ]*/)?bitcoind( |$)')
 }
+stop_units() { # UNIT...: disables and stops one after the other, and waits at most 11 minutes for each
+  local unit
+  for unit in "$@"; do
+    timeout 660 systemctl disable --now "$unit" || echo "NOT STOPPED: $unit, exit status $?"
+  done
+}
+units_ended() { # UNIT...: succeeds when each is inactive or failed; else shows the others with their state
+  local unit state status=0
+  for unit in "$@"; do
+    state="$(timeout 10 systemctl is-active "$unit")"
+    case "$state" in
+      inactive | failed) ;;
+      *) echo "$unit: ${state:-no answer}"; status=1 ;;
+    esac
+  done
+  return "$status"
+}
 ```
 
 Never end a node with `new_cli stop` or `old_cli stop`: both nodes have the same RPC port and logins, so the call reaches
@@ -190,6 +207,11 @@ What the helpers rely on, in Bitcoin Core 31.3:
   name, so `pgrep bitcoind` already finds nothing; `node_gone` looks at the command line. `wait_for` hides what it prints:
   after a `TIMEOUT` call `node_gone` alone with the same directory. It shows the process with its ID, or that `pgrep`
   failed; then nothing is known about the node, so do not go on before `pgrep` works.
+
+- `systemctl disable --now` has no time limit of its own: it waits as long as the unit's `TimeoutStopSec`, without end when
+  that is `infinity` (`TimeoutStopUSec=infinity` in the list above). `stop_units` therefore ends the command after 11
+  minutes, longer than the 10 minutes of the new node's unit (section 5). That ends only the waiting: the unit is disabled
+  and systemd goes on with the stop.
 
 Also write down the commit of the release that runs now, the unit files or start commands of each service, the
 `WAYSTONE_*` settings of the producer (`WAYSTONE_SUBMIT_TOKEN_FILE`, `WAYSTONE_BLOCK_INTERVAL_S`), and keep a copy of all
@@ -248,7 +270,8 @@ unit that stays enabled starts again at the next boot, takes the ports and runs 
 new one. The unit files stay for the way back. nginx may stay up; its API answers errors until section 6 is done.
 
 ```bash
-for unit in "${OLD_UNITS[@]}"; do systemctl disable --now "$unit"; done
+stop_units "${OLD_UNITS[@]}"             # no NOT STOPPED; see below for exit status 124
+wait_for 120 "the old units have ended" units_ended "${OLD_UNITS[@]}"   # ok
 systemctl is-enabled "${OLD_UNITS[@]}"   # disabled, for each
 systemctl is-active "${OLD_UNITS[@]}"    # inactive (or failed), for each; not active, activating or deactivating
 systemctl show -p Id,Result "${OLD_UNITS[@]}"   # success; see below for timeout
@@ -261,7 +284,14 @@ the unit is `failed` with `Result=timeout`. For the old node that is no reason t
 before its end and reads the missing part again at its next start, so that start can take longer (section 9). Do not
 stop a node that a unit runs with `bitcoin-cli stop`: with `Restart=always` systemd starts it again.
 
-`TIMEOUT` here means that the old node still runs: no unit in `OLD_UNITS` started it, or a unit started it again. Do not
+`NOT STOPPED` with exit status 124 means that the unit has not ended after 11 minutes, which needs a longer
+`TimeoutStopSec` or `infinity`. Its stop is still pending: `systemctl list-jobs` shows it, and
+`units_ended "${OLD_UNITS[@]}"` shows the unit as `deactivating`. The process has its signal already; read its log, never
+use `kill -9`, and repeat the wait for the units while it works. Until that says `ok` start neither the new node nor, for
+the way back, this unit: a start would wait for the same stop. Another exit status means that systemd refused; the message
+above it says why, for example a wrong name in `OLD_UNITS`.
+
+`TIMEOUT` of the last wait, after the `ok` of the units, means that the old node still runs: no unit in `OLD_UNITS` started it, or a unit started it again. Do not
 start the new node then, it needs the same ports. Find the process with `node_gone "$OLD_NODE"` and compare its line with
 the one written down in section 3, take it out of its start as below, end it with `kill <pid>` (a clean shutdown; never
 `kill -9`) and repeat the wait.
@@ -480,7 +510,8 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    Keep `$NEW`; it is evidence.
 
    ```bash
-   for unit in "${NEW_UNITS[@]}"; do systemctl disable --now "$unit"; done
+   stop_units "${NEW_UNITS[@]}"             # NOT STOPPED only for a unit that does not exist; 124: see section 5
+   wait_for 120 "the new units have ended" units_ended "${NEW_UNITS[@]}"   # ok, only then go on
    systemctl is-enabled "${NEW_UNITS[@]}"   # disabled, for each unit that exists
    systemctl is-active "${NEW_UNITS[@]}"    # inactive (or failed), for each
    pgrep -af '^([^ ]*/)?bitcoind( |$)'      # which node runs: see -datadir= in its line; nothing when none runs
@@ -489,7 +520,10 @@ Possible at every point: of the old installation sections 4 to 8 changed only wh
    node_gone "$OLD_NODE"                    # shows nothing, or an old node that still runs
    ```
 
-   `TIMEOUT` means that it is not established that no new node runs. Do not start an old unit then. `node_gone "$NEW/node"`
+   `TIMEOUT` of the first wait: a unit still ends, or systemd does not answer; `units_ended "${NEW_UNITS[@]}"` shows which.
+   Read its log and repeat the wait; section 5 says what a pending stop means.
+
+   `TIMEOUT` of the second wait means that it is not established that no new node runs. Do not start an old unit then. `node_gone "$NEW/node"`
    alone shows which case it is:
 
    - a line with `-datadir=` and the path of `$NEW/node`: the new node still runs and holds the ports. When its `debug.log`
