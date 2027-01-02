@@ -1,6 +1,6 @@
 {
  "about": "Test transactions for the Waystone drafts. Published test keys, no real coins, not Bitcoin consensus. Made by regtest-node/reference/make_cases.py; do not edit.",
- "network": "DFX test network v3",
+ "network": "Waystone test network v3",
  "rulesVersion": 3,
  "nodeErrors": {
   "witness_empty": "Witness program was passed an empty witness",

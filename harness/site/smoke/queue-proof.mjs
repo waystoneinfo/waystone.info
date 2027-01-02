@@ -100,7 +100,7 @@ for (let i = 0; i < 120 && !admin; i++) {
 }
 must(admin !== undefined, 'the patched node answers');
 await requireNetworkNode(admin);
-must(true, 'a node of the DFX test network v3');
+must(true, 'a node of the Waystone test network v3');
 const login = JSON.parse(readFileSync(join(producerDir, 'rpc.json'), 'utf8'));
 const producerRpc = createRpc({ url: `http://127.0.0.1:${rpcPort}/`, user: login.user, password: login.password });
 

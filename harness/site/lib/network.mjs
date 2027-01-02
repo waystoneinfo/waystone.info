@@ -3,7 +3,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { encodeSegwitAddress } from './bech32.mjs';
 
-export const NETWORK_NAME = 'DFX test network v3';
+export const NETWORK_NAME = 'Waystone test network v3';
 export const SITE_NAME = 'waystone.info';
 /** The chain the node runs: Bitcoin Core's regtest with the experimental Waystone rules (-waystoneexperimental=1). */
 export const CHAIN = 'regtest';

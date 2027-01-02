@@ -13,7 +13,7 @@ active on any Bitcoin network, and each draft may still change.
   script checks, so together with it they are refused. `loadtxoutset` refuses every snapshot, because this chain defines
   none; a snapshot would skip the checks too. `-minimumchainwork` stays allowed: it only delays the end of the initial
   download, and script checks depend on it only below an assumed valid block.
-- **Chain:** with the option, regtest is the chain of the "DFX test network v3".
+- **Chain:** with the option, regtest is the chain of the "Waystone test network v3".
 
   | Parameter | Value |
   | --- | --- |
@@ -133,7 +133,7 @@ cmake --build build -j"$(nproc)" --target bitcoind bitcoin-cli waystone-draft-ve
 | File | SHA-256 |
 | --- | --- |
 | `bitcoin-31.3.tar.gz` | `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` |
-| `waystone-experimental-v31.3.patch` | `ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438` |
+| `waystone-experimental-v31.3.patch` | `671ed81f797890eb4adf151b8f777651bd99f1ee8bbcc52f20d03bb7285d9271` |
 | `src/waystone/shrincs/LICENSE` | `28d25e0b49e69ace9d56fd9d54e11de5fd4fa3e75eabc7399ca059778ba00512` |
 | `src/waystone/shrincs/sha256.c` | `3f078b4a5f11d376f66edf5af92c53546601acf69e5247b3456adaa9948cf1d8` |
 | `src/waystone/shrincs/sha256.h` | `dc4bf6829c67ff94c942d8801d5123e53d4c7e9f65f2d884a18ceb1c490defcf` |

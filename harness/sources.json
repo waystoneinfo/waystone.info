@@ -7,7 +7,7 @@
     "repository": "waystoneinfo/waystone.info",
     "file": "harness/sources.json"
   },
-  "network": "DFX test network v3",
+  "network": "Waystone test network v3",
   "rulesVersion": 3,
   "verifiedAt": "2026-12-30T22:06:00Z",
   "chain": {
@@ -94,7 +94,7 @@
     "coreUrl": "https://bitcoincore.org/bin/bitcoin-core-31.3/bitcoin-31.3.tar.gz",
     "coreSha256": "f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550",
     "patch": "harness/regtest-node/waystone-experimental-v31.3.patch",
-    "patchSha256": "ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438",
+    "patchSha256": "671ed81f797890eb4adf151b8f777651bd99f1ee8bbcc52f20d03bb7285d9271",
     "option": "-waystoneexperimental=1",
     "shrincsRepository": "21Fruits/shrincs-c",
     "shrincsCommit": "34992dc17533c29c7f61d58eebd37ee740e4ab3a"

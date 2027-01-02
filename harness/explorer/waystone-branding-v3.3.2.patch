@@ -1267,7 +1267,7 @@ index 0000000..ca1d4b1
 @@ -0,0 +1,287 @@
 +/*
 + * waystone.info: how the explorer reads a spend of a P2MR output (witness version 2, `OP_2 OP_PUSHBYTES_32 <root>`)
-+ * under the published BIP drafts "Waystone" and "Wayscript". The drafts are no active Bitcoin consensus; only the DFX
++ * under the published BIP drafts "Waystone" and "Wayscript". The drafts are no active Bitcoin consensus; only the Waystone
 + * test network enforces them. The explorer proves that the output commits to the revealed leaf (Merkle path) and splits
 + * keys and signatures by their fixed sizes. It verifies no signature: the network node does.
 + *

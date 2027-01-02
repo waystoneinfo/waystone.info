@@ -1,7 +1,7 @@
-# waystone.info: the site of the DFX test network v3 (EXPERIMENTAL)
+# waystone.info: the site of the Waystone test network v3 (EXPERIMENTAL)
 
 <https://waystone.info/> is the public site; once the rollout below is done on its host it serves the network this
-directory describes, the **DFX test network v3**, a regtest chain of Bitcoin Core 31.3 whose
+directory describes, the **Waystone test network v3**, a regtest chain of Bitcoin Core 31.3 whose
 nodes enforce the published BIP drafts for Waystone (P2MR), Wayscript, secp521r1 Schnorr signatures and SHRINCS
 ([`../regtest-node`](../regtest-node/README.md), commits in [`../sources.json`](../sources.json)). The drafts are not
 active on Bitcoin, the rules are not Bitcoin consensus and the coins have no value. The site has an explorer with an

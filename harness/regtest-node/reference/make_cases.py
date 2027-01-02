@@ -876,7 +876,7 @@ def spends():
 def make_spends(payments, built):
     def weight(tx):
         return 3 * len(tx.ser(False)) + len(tx.ser())
-    out = {'network': 'DFX test network v3', 'rulesVersion': 3, 'keyType': 0x43, 'publicKey': H43.pub.hex(), 'spends': [], 'negatives': []}
+    out = {'network': 'Waystone test network v3', 'rulesVersion': 3, 'keyType': 0x43, 'publicKey': H43.pub.hex(), 'spends': [], 'negatives': []}
     for n, _, spent in payments:
         tx = built[f'payment-{n}']
         raw = tx.ser()
@@ -955,7 +955,7 @@ def main():
     cases_json = {
         'about': 'Test transactions for the Waystone drafts. Published test keys, no real coins, not Bitcoin consensus. '
                  'Made by regtest-node/reference/make_cases.py; do not edit.',
-        'network': 'DFX test network v3', 'rulesVersion': 3,
+        'network': 'Waystone test network v3', 'rulesVersion': 3,
         'nodeErrors': {k: v for k, v in NODE_ERRORS.items() if k in used},
         'funding': {'height': 1, 'txid': coinbase.txid()[::-1].hex(), 'tx': coinbase.ser().hex()}, 'cases': out}
     assert used <= set(NODE_ERRORS)

@@ -109,7 +109,7 @@ test('status: every service ok; each failure makes it degraded', async () => {
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.tip, { height: 400, hash: 'h', time: 1 });
   assert.deepEqual(ok.network, {
-    name: 'DFX test network v3',
+    name: 'Waystone test network v3',
     chain: 'regtest',
     rulesVersion: 3,
     genesis: GENESIS_HASH,
