@@ -37,6 +37,12 @@ On a disposable machine with root (a work VM), never on a host whose chain must 
 remove the state of an older version of this script by hand. `status` and `logs` only read and do not ask for it. When
 neither directory exists, `down` does nothing and `smoke` refuses.
 
+`down` waits for every process of the service users to end before it deletes the directories. When one still runs after
+the bound, or when `pgrep` cannot tell, it deletes nothing, says why and ends with an error (`reset` then starts nothing).
+`smoke` refuses, before it tests anything, while the second node of an earlier `smoke` still runs or when `pgrep` cannot
+tell; repeat it when that node has ended, or run `down`. It finds that node by its data directory, compared as plain text
+and not as a pattern, so a path may hold `+`, `.` or a space, and one that only begins the same is another node.
+
 ```bash
 npm ci
 WAYSTONE_HARNESS=1 bash harness/site/run-site.sh up      # build, start, fill the chain
@@ -258,7 +264,7 @@ Evidence: `smoke.json`, `dns.pcap`, `peer.json`, `listeners.txt`, `firewall.txt`
 | Health   | `run-site.sh status`, `curl -s http://127.0.0.1:4080/status.json`, the page `/status`                                                                                                              |
 | Logs     | `run-site.sh logs`; node `/var/lib/waystone-explorer/node/regtest/debug.log`; electrs, backend, producer, status in `/var/lib/waystone-explorer/logs/`; nginx in `/var/lib/waystone-explorer/web/` |
 | Reset    | `run-site.sh reset` (a fresh chain, new logins)                                                                                                                                                    |
-| Teardown | `run-site.sh down`: stops every process, removes the firewall rules, deletes both state directories; the build cache and the evidence stay                                                         |
+| Teardown | `run-site.sh down`: stops every process, removes the firewall rules, deletes both state directories; the build cache and the evidence stay. Deletes nothing and ends with an error while a process still runs or `pgrep` cannot tell |
 
 ## Tests of the code
 

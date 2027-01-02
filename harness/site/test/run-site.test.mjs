@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import {
   CLOSED_PATHS,
@@ -386,7 +387,7 @@ test('opt-in guard, commands, and run-explorer.sh as a thin wrapper', () => {
 });
 
 /** run-site.sh in a directory of its own, with a stub for every program that could change the machine. */
-function sandbox() {
+function sandbox(name = 'explorer') {
   const root = mkdtempSync(join(tmpdir(), 'waystone-run-site-'));
   const stubs = join(root, 'stubs');
   const calls = join(root, 'calls');
@@ -397,10 +398,11 @@ function sandbox() {
     'apt-get bash curl fallocate git install ip6tables iptables mkswap nginx node pgrep pkill runuser rustup ' +
     'swapoff systemctl useradd';
   for (const name of recorded.split(' ')) stub(name, `echo "${name} $*" >>"${calls}"\nexit 1`);
+  stub('getent', 'exit 2'); // no service user exists
   stub('swapon', 'echo present'); // so `up` makes no swap file
   stub('sleep', 'exit 0');
   stub('rm', `case "$*" in "-rf ${root}/"*) exec /bin/rm "$@" ;; esac`);
-  const state = join(root, 'explorer');
+  const state = join(root, name);
   const site = join(root, 'site');
   const run = (command) => {
     writeFileSync(calls, '');
@@ -418,6 +420,34 @@ function sandbox() {
   };
   return { root, calls, state, site, stub, run, marker: '.created-by-run-site' };
 }
+
+/** A process with these arguments that ends on SIGTERM or, when it is `stubborn`, only on SIGKILL; killed after the test. */
+async function running(t, args, { stubborn = false, ...options } = {}) {
+  const code = `${stubborn ? "process.on('SIGTERM', () => {});" : ''}setInterval(() => {}, 1000); console.log('up')`;
+  const child = spawn(process.execPath, ['-e', code, '--', ...args], { stdio: ['ignore', 'pipe', 'inherit'], ...options });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout, 'data');
+  return child;
+}
+const nodeOf = (t, datadir, options) => running(t, ['-regtest', `-datadir=${datadir}`, '-server=1'], options);
+const alive = (child) => /^State:\s+[^ZX]/m.test(readFileSync(`/proc/${child.pid}/status`, 'utf8'));
+const end = async (child) => {
+  child.kill('SIGKILL');
+  await once(child, 'exit');
+};
+/** The real pgrep for the processes that this test started, in place of those of a service user. */
+const PGREP = spawnSync('/bin/sh', ['-c', 'command -v pgrep'], { encoding: 'utf8' }).stdout.trim();
+const realPgrep = ({ calls, stub }) =>
+  stub('pgrep', `echo "pgrep $*" >>"${calls}"\n[ "$1" != -u ] || shift 2\nexec ${PGREP} -P ${process.pid} "$@"`);
+/** A function of run-site.sh. */
+const shell = (name) => {
+  const found = new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}$`, 'm').exec(SITE)?.[0];
+  assert.ok(found, name);
+  return found;
+};
+const LINUX = { skip: process.platform === 'linux' ? false : 'reads /proc' };
+// State directories with every character that means something in a regular expression
+const STATE_NAMES = ['plain','site+1', 'site.1 a', 'a+b.c*d?[e](f){2}|^g$\\h i'];
 
 test('up, smoke, reset and down touch only state directories that up created itself', () => {
   const { root, state, site, run, marker } = sandbox();
@@ -458,6 +488,320 @@ test('up, smoke, reset and down touch only state directories that up created its
   assert.ok(down.calls.some((call) => call.startsWith('pkill ')));
   for (const dir of [state, site]) assert.equal(existsSync(dir), false);
   rmSync(root, { recursive: true });
+});
+
+test('down waits for the node and every service to end before it deletes anything, and gives up after a bound', () => {
+  const { root, calls, state, site, stub, run, marker } = sandbox();
+  // `pgrep -u` finds a process for the first `left` calls; any other pgrep finds none.
+  const running = (left) => {
+    writeFileSync(join(root, 'left'), `${left}\n`);
+    stub(
+      'pgrep',
+      `echo "pgrep $*" >>"${calls}"\n[ "$1" = -u ] || exit 1\nread -r left <"${root}/left"\n` +
+        `[ "$left" -gt 0 ] || exit 1\necho $((left - 1)) >"${root}/left"`,
+    );
+  };
+  stub('runuser', `echo "runuser $*" >>"${calls}"`); // the node accepts `stop`
+  stub('getent', 'exit 0'); // the service users exist
+  for (const dir of [state, site]) {
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    writeFileSync(join(dir, marker), '');
+  }
+  writeFileSync(join(state, 'bin', 'bitcoin-cli'), '', { mode: 0o755 });
+
+  running(1e6);
+  const stuck = run('down');
+  assert.equal(stuck.status, 1);
+  assert.match(stuck.stderr, /^the node still runs after 120 s$/m);
+  assert.match(stuck.stderr, /^a process of waystone-explorer still runs after 60 s\nrun-site\.sh: .* are not deleted$/m);
+  for (const dir of [state, site]) assert.ok(existsSync(join(dir, marker)), dir);
+
+  // Only exit status 1 of pgrep says that no process is left. An error of it, or of the question whether the user
+  // exists, deletes nothing.
+  const failed = (status) => {
+    const refused = run('down');
+    assert.equal(refused.status, 1, `pgrep ${status}`);
+    const reason = `cannot tell whether a process of waystone-explorer still runs: pgrep ended with exit status ${status}\n`;
+    assert.ok(refused.stderr.includes(reason), refused.stderr);
+    assert.match(refused.stderr, /are not deleted$/m);
+    for (const dir of [state, site]) assert.ok(existsSync(join(dir, marker)), dir);
+  };
+  for (const status of [2, 3, 127]) {
+    stub('pgrep', `exit ${status}`);
+    failed(status);
+  }
+  stub('getent', 'exit 1');
+  failed(127);
+  stub('getent', 'exit 0');
+
+  running(5);
+  const down = run('down');
+  assert.equal(down.status, 0, down.stderr);
+  const stop = down.calls.findIndex((call) => /^runuser .* stop$/.test(call));
+  const kill = down.calls.findIndex((call) => /^pkill -u \S+$/.test(call)); // the first signal to every process of a user
+  assert.ok(stop >= 0 && stop < kill, down.calls.join('\n'));
+  // Five times running, then gone: no signal to the node before it ended by itself
+  assert.deepEqual(down.calls.slice(stop + 1, kill), Array(6).fill('pgrep -u waystone-explorer'));
+  for (const dir of [state, site]) assert.equal(existsSync(dir), false);
+
+  // The second node of `smoke` as well
+  const peer = /^peer_check\(\) \{([\s\S]*?)^\}/m.exec(SITE)[1];
+  assert.match(peer, /stop >[^\n]*\n {2}if wait_for_peer_end 120; then\n {4}rm -rf "\$\{dir\}"\n/);
+  rmSync(root, { recursive: true });
+});
+
+for (const name of STATE_NAMES) {
+  test(`smoke refuses first while the second node of an earlier smoke runs, or when pgrep cannot tell: ${name}`, LINUX, async (t) => {
+    const box = sandbox(name);
+    const { root, calls, state, site, stub, run, marker } = box;
+    for (const dir of [state, site]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, marker), '');
+    }
+    mkdirSync(join(state, 'peer'));
+    writeFileSync(join(state, 'peer', 'blk00000.dat'), 'chain');
+    stub('curl', `echo "curl $*" >>"${calls}"`); // the site answers
+    const refused = (reason) => {
+      const smoke = run('smoke');
+      assert.equal(smoke.status, 1);
+      assert.match(smoke.stderr, reason);
+      assert.match(smoke.stderr, /peer is not deleted and nothing was tested; .* or run down, which ends it/);
+      assert.deepEqual(smoke.calls.slice(1), ['pgrep -u waystone-explorer']);
+      assert.equal(readFileSync(join(state, 'peer', 'blk00000.dat'), 'utf8'), 'chain');
+    };
+    const peer = await nodeOf(t, join(state, 'peer'));
+    realPgrep(box);
+    refused(/^the second node still runs after 1 s$/m);
+    await end(peer);
+    for (const status of [2, 3, 127]) {
+      stub('pgrep', `echo "pgrep $*" >>"${calls}"\nexit ${status}`);
+      refused(new RegExp(`^cannot tell whether the second node still runs: pgrep ended with exit status ${status}$`, 'm'));
+    }
+    rmSync(root, { recursive: true });
+  });
+
+  test(`the directory of the second node of smoke stays until exactly that node has ended: ${name}`, LINUX, async (t) => {
+    const box = sandbox(name);
+    const { root, calls, state, stub } = box;
+    const dir = join(state, 'peer');
+    mkdirSync(state);
+    const script = [
+      'USER_NAME=waystone-explorer CORE_BIN=/none PEER_RPC_PORT=1',
+      ...['wait_for_end', 'node_processes', 'wait_for_peer_end', 'signal_peer', 'peer_check'].map(shell),
+      'node_cli() { echo tip; }',
+      'as_user() { case "$*" in *" stop") echo stop >>"$CALLS"; return "$STOP" ;; *hash) echo tip ;; *count) echo 1 ;; esac; }',
+      'peer_check',
+    ].join('\n');
+    stub('install', 'mkdir "$STATE/peer"');
+    const bash = (input, env) =>
+      spawnSync('/bin/bash', ['-s'], {
+        encoding: 'utf8',
+        input,
+        env: { PATH: `${join(root, 'stubs')}:${process.env.PATH}`, CALLS: calls, STATE: state, EVIDENCE: root, ...env },
+      });
+    const check = (stop) => {
+      writeFileSync(calls, '');
+      const result = bash(script, { STOP: String(stop) });
+      assert.ok(readFileSync(calls, 'utf8').startsWith('stop\n'), result.stderr);
+      return { ...result, synced: JSON.parse(readFileSync(join(root, 'peer.json'), 'utf8')).synced };
+    };
+    const kept = (result, reason) => {
+      assert.ok(existsSync(dir), 'deleted under a node that runs or may run');
+      assert.equal(result.status, 1);
+      assert.equal(result.synced, false);
+      assert.match(result.stderr, reason);
+      assert.ok(result.stderr.endsWith(`${dir} is not deleted\n`), result.stderr);
+    };
+    const deleted = (result) => {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.synced, true);
+      assert.equal(existsSync(dir), false);
+    };
+    realPgrep(box);
+
+    // It takes `stop` but does not end, and then not even on a signal
+    const stuck = await nodeOf(t, dir, { stubborn: true });
+    for (const stop of [0, 1]) kept(check(stop), /^the second node still runs after 120 s$/m);
+    assert.ok(alive(stuck));
+    await end(stuck);
+
+    // Nodes of other directories: a path that only begins the same, and one that the path as a pattern would match
+    const others = [];
+    for (const other of [`${state}2/peer`, `${dir}2`, `${dir} 2`, `${dir}/2`, join(root, 'site-1 a', 'peer')]) {
+      others.push(await nodeOf(t, other));
+    }
+    deleted(check(0));
+
+    // It does not take `stop` and ends on the signal, also when it was started with another spelling of the directory
+    for (const spelling of [dir, `${state}/./peer/`]) {
+      const peer = await nodeOf(t, spelling);
+      deleted(check(1));
+      assert.equal(alive(peer), false, spelling);
+    }
+    for (const other of others) assert.ok(alive(other), 'a node of another directory got a signal');
+
+    for (const status of [2, 3, 127]) {
+      stub('pgrep', `exit ${status}`);
+      kept(check(0), new RegExp(`^cannot tell whether the second node still runs: pgrep ended with exit status ${status}$`, 'm'));
+    }
+    // A process that exists but whose arguments cannot be read counts as running; it is not named, so it gets no signal.
+    stub('pgrep', `echo ${others[0].pid}`);
+    const unreadable = bash(`mapfile() { return 1; }\n${shell('node_processes')}\nnode_processes x "$STATE/peer"`);
+    assert.deepEqual([unreadable.status, unreadable.stdout], [0, '']);
+    for (const other of others) await end(other);
+    rmSync(root, { recursive: true });
+  });
+
+  test(`the nginx of this site is told from every other one by exactly its configuration file: ${name}`, LINUX, async (t) => {
+    const box = sandbox(name);
+    const { root, state } = box;
+    const nginx = (web) =>
+      running(t, [], { argv0: `nginx: master process nginx -e ${web}/nginx-error.log -c ${web}/nginx.conf -p ${web}` });
+    realPgrep(box);
+    const own = await nginx(`${state}/web`);
+    const others = [];
+    for (const web of ['/etc/nginx', `${state}2/web`, `/other${state}/web`, join(root, 'site-1 a', 'web')]) {
+      others.push(await nginx(web));
+    }
+    const off = spawnSync('/bin/bash', ['-s'], {
+      encoding: 'utf8',
+      input: `${shell('distro_nginx_off')}\ndistro_nginx_off`,
+      env: { PATH: `${join(root, 'stubs')}:${process.env.PATH}`, STATE: state },
+      timeout: 60_000,
+    });
+    assert.equal(off.status, 0, off.stderr);
+    assert.ok(alive(own), 'the nginx of this site got a signal');
+    const signalled = () => others.map((other) => other.signalCode);
+    for (let i = 0; i < 50 && signalled().includes(null); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(signalled(), Array(4).fill('SIGTERM'));
+    assert.ok(alive(own), 'the nginx of this site got a signal');
+    await end(own);
+    rmSync(root, { recursive: true });
+  });
+}
+
+test('the way back of the rollout runbook ends only the new node and starts the old unit next to no old node', (t) => {
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  const back = text.slice(text.indexOf('\n## 9. '));
+  const bash = (script, env) =>
+    spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+
+  const helper = /^end_node\(\) \{[\s\S]*?^\}$/m.exec(text)?.[0];
+  assert.ok(helper, 'end_node in the runbook');
+  const ended = (list, status = 0) =>
+    bash(
+      `pgrep() { printf '%s' "$LIST"; return ${status}; }\nkill() { echo "kill $*"; }\n${helper}\nend_node /new/node`,
+      { LIST: list },
+    )
+      .stdout.split('\n')
+      .filter((line) => line.startsWith('kill'));
+  const old = '7 /old/bin/bitcoind -datadir=/old/node -server=1\n';
+  const others = `${old}8 bitcoind -datadir=/new/node2\n9 bitcoind\n`;
+  assert.deepEqual(ended('', 1), []);
+  assert.deepEqual(ended('', 2), []); // pgrep fails
+  assert.deepEqual(ended(old), [], 'only the old node runs');
+  assert.deepEqual(ended(others), []);
+  assert.deepEqual(ended(`${others}10 /new/bin/bitcoind -datadir=/new/node -server=1\n`), ['kill 10']);
+
+  // No block ends a node over the RPC port that both nodes share, or by a signal of its own; the bounded wait follows.
+  const blocks = [...text.matchAll(/^ *```bash\n([\s\S]*?)^ *```$/gm)].map((match) => match[1]).join('\n');
+  assert.doesNotMatch(blocks, /\b(?:\w+_cli|bitcoin-cli)\b[^\n]*\bstop\b|systemctl stop|pkill/);
+  assert.equal([...blocks.matchAll(/\bkill\b/g)].length, 1, 'only end_node signals');
+  assert.equal([...blocks.matchAll(/^ *end_node "\$NEW\/node" [^\n]*\n *wait_for \d+ "[^"]*" node_gone "\$NEW\/node"/gm)].length, 2);
+
+  const ready = /^ {3}old_runs\(\) \{.*\n {3}old_ready\(\) \{.*\}$/m.exec(back)?.[0];
+  assert.ok(ready, 'old_runs and old_ready');
+  for (const [newGone, oldGone, active, up, status] of [
+    [0, 0, 1, 1, 0], // both have ended
+    [0, 1, 0, 0, 0], // its unit runs the old node and it answers: never stopped
+    [0, 1, 0, 1, 1], // the old node loads or ends
+    [0, 1, 1, 0, 1], // the old node runs without its unit
+    [1, 0, 1, 1, 1], // the new node still runs, or nothing is known about it
+    [1, 1, 0, 0, 1], // the same, and a node answers on the shared port
+  ]) {
+    const result = bash(
+      `NEW=/new OLD_NODE=/old/node\nnode_gone() { [ "$1" = /new/node ] && return ${newGone}; return ${oldGone}; }\n` +
+        `timeout() { return ${active}; }\nnode_up() { return ${up}; }\n${ready}\nold_ready`,
+    );
+    assert.equal(result.status, status, `${[newGone, oldGone, active, up]}: ${result.stderr}`);
+  }
+  assert.match(back, / old_ready &&[^\n]*\n {5}systemctl enable --now waystone-node &&\n/);
+});
+
+test('the rollout runbook stops units with a bound and goes on only when each has ended', (t) => {
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const text = readFileSync(runbook, 'utf8');
+  const helpers = ['stop_units', 'units_ended'].map((name) => {
+    const helper = new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}$`, 'm').exec(text)?.[0];
+    assert.ok(helper, `${name} in the runbook`);
+    return helper;
+  });
+  const bash = (stubs, command) =>
+    spawnSync('bash', ['-c', `${stubs}\n${helpers.join('\n')}\n${command}`], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH },
+    });
+
+  // `timeout` ends the wait for b; c is stopped all the same.
+  const stopped = bash('timeout() { echo "$*"; [ "$5" != b ] || return 124; }', 'stop_units a b c');
+  const call = (unit) => `660 systemctl disable --now ${unit}\n`;
+  assert.equal(stopped.stdout, `${call('a')}${call('b')}NOT STOPPED: b, exit status 124\n${call('c')}`);
+
+  const ended = (state) =>
+    bash(`timeout() { case "$4" in a) echo inactive; return 3 ;; *) ${state} ;; esac; }`, 'units_ended a b');
+  for (const state of ['inactive', 'failed']) assert.equal(ended(`echo ${state}; return 3`).status, 0, state);
+  for (const state of ['active', 'activating', 'deactivating', 'reloading', 'unknown']) {
+    const pending = ended(`echo ${state}`);
+    assert.deepEqual([pending.status, pending.stdout], [1, `b: ${state}\n`]);
+  }
+  const silent = ended('return 124');
+  assert.deepEqual([silent.status, silent.stdout], [1, 'b: no answer\n']);
+
+  // Every other stop of a unit would have no bound.
+  const blocks = [...text.matchAll(/^ *```bash\n([\s\S]*?)^ *```$/gm)].map((match) => match[1]).join('\n');
+  assert.equal([...blocks.matchAll(/systemctl disable/g)].length, 1);
+  for (const units of ['OLD_UNITS', 'NEW_UNITS']) {
+    const list = `"\\$\\{${units}\\[@\\]\\}"`;
+    assert.match(blocks, new RegExp(`^ *stop_units ${list}[^\\n]*\\n *wait_for 120 "[^"]*" units_ended ${list}`, 'm'));
+  }
+});
+
+test('node_gone of the rollout runbook sees the node of one data directory and fails when pgrep cannot tell', (t) => {
+  const runbook = file('../../../docs/rollout-bip-drafts.md');
+  if (!existsSync(runbook)) {
+    t.skip('no docs/rollout-bip-drafts.md');
+    return;
+  }
+  const helper = /^node_gone\(\) \{[\s\S]*?^\}$/m.exec(readFileSync(runbook, 'utf8'))?.[0];
+  assert.ok(helper, 'node_gone in the runbook');
+  const gone = (list, status, dir = '/new/node') =>
+    spawnSync('bash', ['-c', `pgrep() { printf '%s' "$LIST"; return ${status}; }\n${helper}\nnode_gone "$1"`, 'bash', dir], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, LIST: list },
+    });
+  const other = '7 /old/bin/bitcoind -regtest -datadir=/old/node -txindex=1\n8 bitcoind -datadir=/new/node2\n';
+  assert.equal(gone('', 1).status, 0);
+  assert.equal(gone(other, 0).status, 0);
+  for (const own of ['9 /new/bin/bitcoind -datadir=/new/node -server=1\n', '9 bitcoind -datadir=/new/node\n', '9 bitcoind\n']) {
+    const running = gone(other + own, 0);
+    assert.equal(running.status, 1, own);
+    assert.equal(running.stdout, own); // the process that still runs
+  }
+  for (const status of [2, 3, 127]) {
+    const failed = gone('', status);
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout, `cannot tell: pgrep ended with exit status ${status}\n`);
+  }
+  assert.notEqual(gone(other, 0, '').status, 0); // a variable that a new shell does not have
 });
 
 test('up reports a site that already answers as success only with its own state and a node of this network', () => {
