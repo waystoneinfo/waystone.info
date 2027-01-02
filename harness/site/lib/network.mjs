@@ -3,7 +3,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { encodeSegwitAddress } from './bech32.mjs';
 
-export const NETWORK_NAME = 'DFX test network v3';
+export const NETWORK_NAME = 'Waystone test network v3';
 export const SITE_NAME = 'waystone.info';
 /** The chain the node runs: Bitcoin Core's regtest with the experimental Waystone rules (-waystoneexperimental=1). */
 export const CHAIN = 'regtest';
@@ -127,9 +127,9 @@ export const COMPARED_BIP = Object.freeze({
 
 /** The recorded run of ../regtest-node/run.sh, with the SHA-256 of the node patch it ran with. */
 export const VERIFICATION = Object.freeze({
-  record: 'https://github.com/waystoneinfo/waystone.info/pull/5',
-  commit: 'e580aeb9f3b80872efb60e3cb137faeee175f870',
-  patchSha256: 'ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438',
+  record: 'https://github.com/waystoneinfo/waystone.info/pull/8',
+  commit: '7d600ff4356b98a53512a90050d16ccedb3ef1ca',
+  patchSha256: '671ed81f797890eb4adf151b8f777651bd99f1ee8bbcc52f20d03bb7285d9271',
   platform: 'arm64 Linux',
   secp521r1Signatures: { passed: 103, total: 103 },
   secp521r1Points: { passed: 13, total: 13 },

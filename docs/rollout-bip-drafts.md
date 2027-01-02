@@ -1,4 +1,4 @@
-# Rollout: DFX test network v3 (the BIP drafts)
+# Rollout: Waystone test network v3 (the BIP drafts)
 
 For the operator who changes the running node, producer and site of <https://waystone.info/>. The network moves from
 generation 2 (standard regtest genesis `0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206`) to
@@ -30,9 +30,9 @@ wallet-api looks for a field the new node no longer reports and is unavailable a
 | --- | --- | --- |
 | This repository | the commit of `develop` that contains this file; write it down in section 3 | `git rev-parse HEAD` |
 | Bitcoin Core 31.3 tarball, `bitcoin-31.3.tar.gz` | SHA-256 `f8fcd5f3dac6bde0b6de7ea3f4b3b72aa2c302d858e20830757df2201d9b3550` | `regtest-node/run.sh` refuses any other |
-| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `ebefdd3c2bb73e92bde5e0f9d74c1240ba1710a8295eaee72c4ba39749436438` | `sha256sum` |
+| Node patch, `harness/regtest-node/waystone-experimental-v31.3.patch` | SHA-256 `671ed81f797890eb4adf151b8f777651bd99f1ee8bbcc52f20d03bb7285d9271` | `sha256sum` |
 | SHRINCS files, `src/waystone/shrincs/` inside the node patch, [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c) at `34992dc17533c29c7f61d58eebd37ee740e4ab3a` | the five hashes below | covered by the hash of the node patch |
-| Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `ceae075b8cb9fa3f84e14edc18fa2bfa497388b25c60340bb610b937761a6734` | `sha256sum` |
+| Explorer patch, `harness/explorer/waystone-branding-v3.3.2.patch` | SHA-256 `6454d51a354abde705661b280e849ffe504059608bd828a66a8f145bde7895ef` | `sha256sum` |
 | mempool v3.3.2 | commit `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51` | `run-site.sh` refuses any other |
 | electrs v3.3.0 (unchanged) | commit `141215c349d5cfbabf8f2b925f3dcea59fed0510` | `run-site.sh` refuses any other |
 
@@ -442,7 +442,7 @@ The services of section 6 get new units in the same way.
    request; `TIMEOUT` of the other two means that nginx still has the old root or that a cache in front of it answers.
 
    Expected: `status.json` has `"ok":true`, `"rulesVersion":3` and the genesis hash; the second answers the genesis hash;
-   `/network/` names the "DFX test network v3".
+   `/network/` names the "Waystone test network v3".
 
 The page that defines the rules of the new chain is served too, with the commit of each draft, and so is its form for
 machines, which other repositories link to. With 0, or another hash, the web server answers with the explorer: give it the

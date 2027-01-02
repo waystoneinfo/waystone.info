@@ -43,7 +43,7 @@ index 32c3bff734820bd24bde2b3fa640b99e22328fe9..ff758ab995533b0318b62f430a109c4d
          }
      }
 +
-+    // The rules of the DFX test network v3 are fixed. With a later activation height, for example, CHECKLOCKTIMEVERIFY and
++    // The rules of the Waystone test network v3 are fixed. With a later activation height, for example, CHECKLOCKTIMEVERIFY and
 +    // CHECKSEQUENCEVERIFY would do nothing in Wayscript below that height.
 +    if (options.waystone_rules_version != 0 && (options.enforce_bip94 || !options.activation_heights.empty() || !options.version_bits_parameters.empty())) {
 +        throw std::runtime_error("-testactivationheight, -vbparams and -test=bip94 change the consensus rules and cannot be combined with -waystoneexperimental.");
@@ -59,7 +59,7 @@ index d816d1af91c35437fd7b47f46b27983c0e553fb7..eae2e38cee5b5ca15aa6b7bb81c27cac
      argsman.AddArg("-regtest", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
                   "This is intended for regression testing tools and app development. Equivalent to -chain=regtest.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-testactivationheight=name@height.", "Set the activation height of 'name' (segwit, bip34, dersig, cltv, csv). (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
-+    argsman.AddArg("-waystoneexperimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: run the chain of the DFX test network v3, which enforces the BIP drafts for Waystone (P2MR, witness v2), Wayscript (leaf version 0xc2), Schnorr signatures for secp521r1 and SHRINCS (BIP 363). Its coins have no value. Needs a data directory of its own. (regtest-only, default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-waystoneexperimental", "EXPERIMENTAL, NOT BITCOIN CONSENSUS: run the chain of the Waystone test network v3, which enforces the BIP drafts for Waystone (P2MR, witness v2), Wayscript (leaf version 0xc2), Schnorr signatures for secp521r1 and SHRINCS (BIP 363). Its coins have no value. Needs a data directory of its own. (regtest-only, default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
      argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
      argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (regtest-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
@@ -388,7 +388,7 @@ index b5aa24c329fcd7212da45526e955bebd1b2e1ce9..ddb2caff4acc3e8d53e3bcdf5919fcab
          };
  
 +        if (opts.waystone_rules_version != 0) {
-+            // EXPERIMENTAL, NOT BITCOIN CONSENSUS: the chain of the DFX test network v3. Its own genesis block and message
++            // EXPERIMENTAL, NOT BITCOIN CONSENSUS: the chain of the Waystone test network v3. Its own genesis block and message
 +            // start keep it apart from every other regtest chain.
 +            consensus.waystone_rules_version = opts.waystone_rules_version;
 +            consensus.nSubsidyHalvingInterval = 210000;
@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..47727504df2a12d3354ecf1ab192c66e
 +/** The constants of the Waystone and Wayscript drafts, and which revisions of the drafts this node implements. */
 +namespace waystone {
 +
-+/** Generation of the rules that -waystoneexperimental=1 enforces on regtest ("DFX test network v3"). */
++/** Generation of the rules that -waystoneexperimental=1 enforces on regtest ("Waystone test network v3"). */
 +inline constexpr int RULES_VERSION{3};
 +
 +struct Draft {

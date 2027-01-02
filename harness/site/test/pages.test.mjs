@@ -99,7 +99,7 @@ test('renderSite: every page, footer, links, source offer, docs examples escaped
   assert.ok(node.includes('&quot;waystone_rules_version&quot;: 3') && node.includes(GENESIS_HASH));
   const network = files['network/index.html'];
   assert.ok(network.includes(`127.0.0.1:${PORTS.p2p}`));
-  for (const fact of ['The DFX test network v3', GENESIS_HASH, 'd7c1d9b3', 'every 210000 blocks']) {
+  for (const fact of ['The Waystone test network v3', GENESIS_HASH, 'd7c1d9b3', 'every 210000 blocks']) {
     assert.ok(network.includes(fact), fact);
   }
   for (const key of KEY_TYPES) assert.ok(network.includes(`<td><code>${key.type}</code></td>`), key.type);

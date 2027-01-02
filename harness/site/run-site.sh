@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-resources: cpus=2
 #
-# EXPERIMENTAL: a disposable copy of waystone.info, the site of the DFX test network v3, on one machine. It listens on
+# EXPERIMENTAL: a disposable copy of waystone.info, the site of the Waystone test network v3, on one machine. It listens on
 # loopback only and is not the way to change the public deployment (`down` and `reset` DELETE the chain and all state,
 # but only in directories that `up` created and marked):
 # the patched regtest node (P2P and RPC on 127.0.0.1), electrs (Esplora REST), the explorer (mempool fork, branded by
@@ -643,7 +643,7 @@ up() {
 }
 
 status() {
-  echo "== waystone.info (EXPERIMENTAL, DFX test network v3 on regtest): ${SITE_URL}"
+  echo "== waystone.info (EXPERIMENTAL, Waystone test network v3 on regtest): ${SITE_URL}"
   echo "   explorer /  API /api/ and /api/v1/ws  docs /docs/  network /network/  standard /standard/  node /node/  status /status  (no funding endpoint)"
   echo "   DFX wallet (a separate DFX service, not behind this site): ${APP_URL}"
   echo "   node RPC 127.0.0.1:${RPC_PORT} (private), P2P 127.0.0.1:${P2P_PORT} (compatible nodes on this machine)"
